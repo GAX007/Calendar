@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Pause, Play, Video, Gauge } from 'lucide-react';
+import { X, Pause, Play, Video, Gauge, Download, Box, Trash2 } from 'lucide-react';
 import { EJERCICIOS_VISOR } from './ejercicios';
 import { crearVisor, type EstadoVisor, type Visor } from './escena';
 import { GuiaRespiracion } from '../components/GuiaRespiracion';
+import { borrarVideoLocal, esVideo, guardarVideoLocal, obtenerVideoLocal } from './videosLocales';
 
 interface Props {
   visualId: string;
@@ -20,6 +21,53 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
   const [pausa, setPausa] = useState(false);
   const [lento, setLento] = useState(false);
   const [error, setError] = useState(false);
+  // Video saved on this phone (plays offline) and which of the two is on screen
+  const [videoLocal, setVideoLocal] = useState<string | null>(null);
+  const [verVideo, setVerVideo] = useState(false);
+  const [avisoVideo, setAvisoVideo] = useState('');
+  const selector = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let url: string | null = null;
+    let vivo = true;
+    obtenerVideoLocal(visualId).then((v) => {
+      if (!vivo || !v) return;
+      url = URL.createObjectURL(v.blob);
+      setVideoLocal(url);
+    });
+    return () => {
+      vivo = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [visualId]);
+
+  const elegirVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const archivo = e.target.files?.[0];
+    e.target.value = '';
+    if (!archivo) return;
+    if (!esVideo(archivo)) {
+      setAvisoVideo('Ese archivo no es un vídeo.');
+      return;
+    }
+    try {
+      await guardarVideoLocal(visualId, archivo);
+      if (videoLocal) URL.revokeObjectURL(videoLocal);
+      setVideoLocal(URL.createObjectURL(archivo));
+      setVerVideo(true);
+      setAvisoVideo('Vídeo guardado en este móvil. Se ve sin conexión.');
+    } catch (err) {
+      console.warn('No se pudo guardar el vídeo:', err);
+      setAvisoVideo('No se pudo guardar: puede que no quede espacio en el móvil.');
+    }
+  };
+
+  const quitarVideo = async () => {
+    await borrarVideoLocal(visualId).catch(() => {});
+    if (videoLocal) URL.revokeObjectURL(videoLocal);
+    setVideoLocal(null);
+    setVerVideo(false);
+    setAvisoVideo('Vídeo borrado de este móvil.');
+  };
 
   useEffect(() => {
     if (!lienzo.current || !ejercicio) return;
@@ -41,7 +89,7 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  useEffect(() => visor.current?.setPausa(pausa), [pausa]);
+  useEffect(() => visor.current?.setPausa(pausa || verVideo), [pausa, verVideo]);
   useEffect(() => visor.current?.setVelocidad(lento ? 0.35 : 1), [lento]);
 
   // Progress bar of the long isometric holds (neck 10 s, Pallof)
@@ -70,10 +118,13 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
           <div ref={lienzo} className="absolute inset-0" />
           {(!ejercicio || error) && (
             <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-white/70 text-sm">
-              {error ? 'Este dispositivo no puede mostrar gráficos 3D.' : 'Este ejercicio aún no tiene animación.'} Abre el vídeo de referencia.
+              {error ? 'Este dispositivo no puede mostrar gráficos 3D.' : 'Este ejercicio aún no tiene animación.'} Abre el vídeo de YouTube o guarda el tuyo.
             </div>
           )}
-          {ejercicio && !error && (
+          {verVideo && videoLocal && (
+            <video key={videoLocal} src={videoLocal} controls loop playsInline autoPlay className="absolute inset-0 w-full h-full object-contain bg-black" />
+          )}
+          {ejercicio && !error && !verVideo && (
             <>
               <div className="absolute left-3 top-2 flex flex-col gap-1.5 pointer-events-none">
                 <span className="self-start px-2.5 py-1 rounded-full bg-white/10 backdrop-blur text-[13px] font-medium">{estado.etiqueta || ' '}</span>
@@ -99,8 +150,12 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
           )}
         </div>
 
+        {avisoVideo && (
+          <p role="status" className="px-4 pt-2 text-[12.5px] text-white/70">{avisoVideo}</p>
+        )}
+        <input ref={selector} type="file" accept="video/*" className="hidden" onChange={elegirVideo} />
         <footer className="flex items-center gap-1 px-3 py-3 border-t border-white/10">
-          {ejercicio && !error && (
+          {ejercicio && !error && !verVideo && (
             <>
               <button type="button" onClick={() => setPausa((p) => !p)} aria-label={pausa ? 'Reanudar la animación' : 'Pausar la animación'} className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/10">
                 {pausa ? <Play className="w-5 h-5" strokeWidth={1.75} /> : <Pause className="w-5 h-5" strokeWidth={1.75} />}
@@ -110,9 +165,25 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
               </button>
             </>
           )}
+          {videoLocal ? (
+            <>
+              <button type="button" onClick={() => setVerVideo((v) => !v)} className="h-11 px-3 rounded-full text-sm font-semibold flex items-center gap-2 bg-white/15">
+                {verVideo ? <Box className="w-4 h-4" strokeWidth={1.75} /> : <Video className="w-4 h-4" strokeWidth={1.75} />} {verVideo ? 'Animación' : 'Mi vídeo'}
+              </button>
+              {verVideo && (
+                <button type="button" onClick={quitarVideo} aria-label="Borrar el vídeo de este móvil" className="w-11 h-11 rounded-full flex items-center justify-center hover:bg-white/10">
+                  <Trash2 className="w-4 h-4" strokeWidth={1.75} />
+                </button>
+              )}
+            </>
+          ) : (
+            <button type="button" onClick={() => selector.current?.click()} className="h-11 px-3 rounded-full text-sm font-semibold whitespace-nowrap flex items-center gap-2 hover:bg-white/10">
+              <Download className="w-4 h-4" strokeWidth={1.75} /> Guardar vídeo
+            </button>
+          )}
           <span className="flex-1" />
           <a href={videoUrl} target="_blank" rel="noopener noreferrer" className="h-11 px-4 rounded-full bg-white text-ink text-sm font-semibold flex items-center gap-2 active:scale-95 transition">
-            <Video className="w-4 h-4" strokeWidth={1.75} /> Vídeo de referencia
+            <Video className="w-4 h-4" strokeWidth={1.75} /> YouTube
           </a>
         </footer>
       </div>

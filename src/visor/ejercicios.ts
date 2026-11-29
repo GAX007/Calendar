@@ -729,29 +729,33 @@ const hip9090Manos: EjercicioVisual = {
   videoUrl: 'https://www.youtube.com/watch?v=cKspMJaxPlE',
 };
 
-// Standing hip CARs: slow and wide circle of the knee with the pelvis still
+const CAJON_GIRO: [number, number, number] = [1.0, 0.6, 0.1];
+const CAJON_ABD: [number, number, number] = [1.0, 0.58, 0.05];
+
+// Standing hip rotations (guide video): straight leg resting on a box to the side, the pelvis turns over it and back
 const manosCadera: ObjetivoMano[] = [
   { mano: 'L', a: 'caderaL', off: [0.09, 0.08, 0], codo: [1, 0, -0.3] },
   { mano: 'R', a: 'caderaR', off: [-0.09, 0.08, 0], codo: [-1, 0, -0.3] },
 ];
-const carsBase = P(DE_PIE, { rootPitch: 3 });
+const giroCadera = (giro: number): Pose =>
+  P({ rootPitch: 4, rootYaw: giro, rootRoll: -6, hipRFlex: 0, hipRAbd: 4, hipRRot: -giro, kneeR: 3, hipLFlex: 12, hipLAbd: 62, hipLRot: -giro * 1.4, kneeL: 0, ankleL: 0 });
 const hipCars: EjercicioVisual = {
   id: 'hip-cars',
   titulo: 'Rotaciones de cadera de pie',
   bloque: 'movilidad',
-  camara: { pos: [2.4, 1.5, 2.3], mira: [0, 0.85, 0] },
+  camara: { pos: [0.6, 1.5, 3.2], mira: [0.35, 0.8, 0] },
   ancla: 'tobilloR',
-  primarios: ['capsulaCadera.L', 'rotadores.L', 'psoas.L', 'gluteoMedio.L'],
+  contacto: ['talonR', 'punteraR', 'metatarsoR'],
+  props: [{ tipo: 'cajon', pos: [CAJON_GIRO[0], CAJON_GIRO[1] / 2, CAJON_GIRO[2]], tam: [0.4, CAJON_GIRO[1], 0.7] }],
+  primarios: ['capsulaCadera.L', 'rotadores.L', 'aductores.L'],
   estabilizadores: ['gluteoMedio.R', 'abdomen'],
   keyframes: [
-    { pose: carsBase, dur: 1, ease: 'suave', hold: 0.4, label: 'De pie, pelvis quieta', esfuerzo: 0.2, manos: manosCadera },
-    { pose: P(carsBase, { hipLFlex: 95, kneeL: 95, ankleL: 0 }), dur: 1.6, ease: 'lento', label: 'Sube la rodilla al pecho', esfuerzo: 0.6, manos: manosCadera },
-    { pose: P(carsBase, { hipLFlex: 75, hipLAbd: 60, hipLRot: 45, kneeL: 95 }), dur: 1.8, ease: 'lento', label: 'Abre la rodilla hacia fuera', esfuerzo: 0.9, manos: manosCadera },
-    { pose: P(carsBase, { hipLFlex: 15, hipLAbd: 50, hipLRot: -35, kneeL: 95 }), dur: 1.8, ease: 'lento', label: 'Rota: el pie sube por detrás', esfuerzo: 1, manos: manosCadera },
-    { pose: P(carsBase, { hipLFlex: -12, hipLAbd: 8, kneeL: 90 }), dur: 1.4, ease: 'lento', label: 'Rodilla atrás, sin arquear la espalda', esfuerzo: 0.8, manos: manosCadera },
-    { pose: carsBase, dur: 1.2, ease: 'suave', hold: 0.4, label: 'Vuelve abajo · 5 por pierna', esfuerzo: 0.2, manos: manosCadera },
+    { pose: giroCadera(0), dur: 1, ease: 'suave', hold: 0.4, label: 'Pierna estirada apoyada en el cajón', esfuerzo: 0.3, manos: manosCadera },
+    { pose: giroCadera(16), dur: 2, ease: 'lento', hold: 0.8, label: 'Gira la cadera por encima de la pierna', holdLabel: 'Máxima rotación, piernas rectas', esfuerzo: 1, manos: manosCadera },
+    { pose: giroCadera(0), dur: 1.4, ease: 'suave', hold: 0.3, label: 'Vuelve al centro', esfuerzo: 0.3, manos: manosCadera },
+    { pose: giroCadera(-14), dur: 2, ease: 'lento', hold: 0.8, label: 'Gira hacia el otro lado', holdLabel: 'Abre la cadera', esfuerzo: 0.9, manos: manosCadera },
   ],
-  overlays: [{ tipo: 'estela', en: 'rodillaL', color: 'blanco' }, { tipo: 'linea', puntos: ['caderaL', 'caderaR'], color: 'cian' }],
+  overlays: [{ tipo: 'linea', puntos: ['caderaL', 'caderaR'], color: 'cian' }, { tipo: 'giro', en: 'pelvis', sentido: 1 }],
   videoUrl: 'https://www.youtube.com/watch?v=D2qB8sLJZIg',
 };
 
@@ -779,29 +783,26 @@ const couchStretch: EjercicioVisual = {
   videoUrl: 'https://www.youtube.com/watch?v=Jz4ZbswwgrA',
 };
 
-// Hamstring nerve floss, seated on a bench: knee straight while looking up, knee bent while the chin drops
-const sentado = (rodilla: number, cabeza: number, slump: number): Pose =>
-  P({ rootPitch: 4, spineFlex: slump, chestFlex: slump * 0.7, headFlex: cabeza, 'hip*Flex': 88, 'hip*Abd': 6, kneeR: 90, ankleR: 0, kneeL: rodilla, ankleL: rodilla < 30 ? 15 : 0 });
-const manosBanco: ObjetivoMano[] = [
-  { mano: 'L', a: 'caderaL', off: [0.14, -0.04, 0.08], codo: [0.6, 0, -0.6], mundo: true },
-  { mano: 'R', a: 'caderaR', off: [-0.14, -0.04, 0.08], codo: [-0.6, 0, -0.6], mundo: true },
+// Hamstring nerve floss (guide video): face up, thigh held at 90°, straighten the knee for 3 s and bend it back
+const flossPose = (rodilla: number): Pose =>
+  P({ rootPitch: -90, headFlex: 8, hipLFlex: 92, hipLAbd: 4, kneeL: rodilla, ankleL: rodilla < 20 ? 12 : -10, hipRFlex: 0, hipRAbd: 4, kneeR: 0, ankleR: 0 });
+const manosMuslo: ObjetivoMano[] = [
+  { mano: 'L', a: 'rodillaL', off: [0.07, 0.12, -0.04], codo: [1, 0, 0] },
+  { mano: 'R', a: 'rodillaL', off: [-0.07, 0.12, -0.04], codo: [-1, 0, 0] },
 ];
 const nerveFloss: EjercicioVisual = {
   id: 'nerve-floss',
   titulo: 'Hamstring nerve floss',
   bloque: 'movilidad',
-  camara: { pos: [2.6, 1.3, 1.5], mira: [0, 0.6, 0.2] },
+  camara: { pos: [2.6, 1.2, 0.6], mira: [0, 0.35, 0.3] },
   ancla: 'pelvis',
-  en: [0, 0.6, 0],
-  suelo: false,
-  props: [{ tipo: 'banco', pos: [0, 0.24, -0.05], tam: [0.5, 0.48, 0.38] }],
+  props: [{ tipo: 'esterilla' }],
   primarios: ['isquios.L'],
-  estabilizadores: ['abdomen'],
+  estabilizadores: ['psoas.L'],
   keyframes: [
-    { pose: sentado(90, 30, 22), dur: 1.3, ease: 'suave', hold: 0.3, label: 'Dobla la rodilla y baja la barbilla', esfuerzo: 0.2, manos: manosBanco },
-    { pose: sentado(5, -30, 0), dur: 1.3, ease: 'suave', hold: 0.3, label: 'Estira la rodilla y mira arriba', holdLabel: 'Tensión suave, sin forzar', esfuerzo: 0.9, manos: manosBanco },
+    { pose: flossPose(95), dur: 1.2, ease: 'suave', hold: 0.5, label: 'Muslo a 90°, sujeto por detrás', esfuerzo: 0.2, manos: manosMuslo },
+    { pose: flossPose(4), dur: 1.4, ease: 'suave', hold: 3, label: 'Estira la rodilla del todo', holdLabel: 'Aguanta 3 s', esfuerzo: 1, manos: manosMuslo },
   ],
-  overlays: [{ tipo: 'linea', puntos: ['cabeza', 'cuello', 'lumbar', 'caderaL', 'rodillaL', 'tobilloL'], color: 'blanco', fases: [1] }],
   videoUrl: 'https://www.youtube.com/watch?v=ee7wZ8UnjOQ',
 };
 
@@ -829,23 +830,22 @@ const elephantWalk: EjercicioVisual = {
   videoUrl: 'https://www.youtube.com/watch?v=2-1O-gv2P8M',
 };
 
-// End-range abductor raises: straight leg out to the side, small lifts at the top without leaning
-const abductorBase = P(DE_PIE, { rootRoll: 0 });
+// End-range abductor raises (guide video): foot resting on a box to the side, lift it off as high as you can and hold 2-3 s
+const abductor = (abd: number): Pose => P(DE_PIE, { rootRoll: -abd * 0.08, hipRAbd: 3, hipLAbd: abd, hipLFlex: 8, kneeL: 0, ankleL: 0 });
 const abductorRaise: EjercicioVisual = {
   id: 'abductor-raise',
   titulo: 'End-range abductor raises',
   bloque: 'movilidad',
-  camara: { pos: [0.2, 1.3, 3.2], mira: [0, 0.8, 0] },
+  camara: { pos: [0.4, 1.3, 3.3], mira: [0.3, 0.8, 0] },
   ancla: 'tobilloR',
+  contacto: ['talonR', 'punteraR', 'metatarsoR'],
+  props: [{ tipo: 'cajon', pos: [CAJON_ABD[0], CAJON_ABD[1] / 2, CAJON_ABD[2]], tam: [0.4, CAJON_ABD[1], 0.45] }],
   primarios: ['gluteoMedio.L'],
   estabilizadores: ['gluteoMedio.R', 'oblicuos', 'abdomen'],
   keyframes: [
-    { pose: abductorBase, dur: 1, ease: 'suave', hold: 0.3, label: 'De pie, tronco recto', esfuerzo: 0.2, manos: manosCadera },
-    { pose: P(abductorBase, { hipLAbd: 40, ankleL: 5 }), dur: 1.2, ease: 'suave', label: 'Pierna estirada hacia fuera, puntera al frente', esfuerzo: 0.6, manos: manosCadera },
-    { pose: P(abductorBase, { hipLAbd: 52, ankleL: 5 }), dur: 0.6, ease: 'suave', hold: 1, label: 'Último tramo arriba', holdLabel: 'Aguanta 1 s sin inclinarte', esfuerzo: 1, manos: manosCadera },
-    { pose: P(abductorBase, { hipLAbd: 40, ankleL: 5 }), dur: 0.6, ease: 'suave', label: 'Baja un poco', esfuerzo: 0.7, manos: manosCadera },
-    { pose: P(abductorBase, { hipLAbd: 52, ankleL: 5 }), dur: 0.6, ease: 'suave', hold: 1, label: 'Último tramo arriba', holdLabel: 'Aguanta 1 s sin inclinarte', esfuerzo: 1, manos: manosCadera },
-    { pose: abductorBase, dur: 1.2, ease: 'suave', label: 'Baja controlado · 6 por lado', esfuerzo: 0.3, manos: manosCadera },
+    { pose: abductor(62), dur: 1, ease: 'suave', hold: 0.6, label: 'Pie apoyado en el cajón, pierna estirada', esfuerzo: 0.3, manos: manosCadera },
+    { pose: abductor(74), dur: 0.9, ease: 'suave', hold: 2.5, label: 'Despega el pie todo lo que puedas', holdLabel: 'Aguanta 2-3 s sin que el tronco ceda', esfuerzo: 1, manos: manosCadera },
+    { pose: abductor(62), dur: 0.9, ease: 'suave', hold: 0.6, label: 'Vuelve a apoyar · 8 por lado', esfuerzo: 0.3, manos: manosCadera },
   ],
   overlays: [{ tipo: 'linea', puntos: ['caderaL', 'caderaR'], color: 'cian' }, { tipo: 'plomada', en: 'cabeza', color: 'guia' }],
   videoUrl: 'https://www.youtube.com/watch?v=COJNdQ811i0',
@@ -853,45 +853,51 @@ const abductorRaise: EjercicioVisual = {
 
 // Elevated pigeon: front shin across a bench, back leg standing, torso leans over the shin
 const palomaAlta = (bajo: number): Pose =>
-  P({ rootPitch: 12 + bajo, spineFlex: bajo * 0.6, headFlex: 5, hipLFlex: 95 + bajo, hipLAbd: 40, hipLRot: 70, kneeL: 105, ankleL: 0, hipRFlex: 12 + bajo, hipRAbd: 2, kneeR: 3, ankleR: 0 });
+  P({ rootPitch: 38 + bajo, spineFlex: 4, headFlex: -10, hipLFlex: 100 + bajo, hipLAbd: 30, hipLRot: 90, kneeL: 110, ankleL: 0, hipRFlex: -2 + bajo, hipRAbd: 2, kneeR: 0, ankleR: 25 });
+const manosPaloma: ObjetivoMano[] = [
+  { mano: 'L', a: 'rodillaL', off: [0.0, 0.05, 0.12], codo: [1, 0, 0] },
+  { mano: 'R', a: 'tobilloL', off: [-0.05, 0.05, 0.1], codo: [-1, 0, 0] },
+];
 const pigeonElevated: EjercicioVisual = {
   id: 'pigeon-elevated',
   titulo: 'Paloma elevada',
   bloque: 'movilidad',
-  camara: { pos: [-2.6, 1.5, 1.6], mira: [0.1, 0.8, 0.3] },
+  camara: { pos: [-2.4, 1.5, 2.2], mira: [0.15, 0.6, 0.5] },
   ancla: 'tobilloR',
   contacto: ['talonR', 'punteraR', 'metatarsoR'],
-  props: [{ tipo: 'banco', pos: [0.3, 0.36, 0.44], tam: [0.9, 0.72, 0.4] }],
+  props: [{ tipo: 'banco', pos: [0.24, 0.265, 0.93], tam: [0.85, 0.53, 0.4] }],
   primarios: ['gluteo.L', 'rotadores.L', 'gluteoMedio.L'],
   estabilizadores: ['cuadriceps.R'],
   respiracion: true,
   keyframes: [
-    { pose: palomaAlta(0), dur: 4, ease: 'suave', label: 'Inhala · pecho alto', esfuerzo: 0.4 },
-    { pose: palomaAlta(22), dur: 6, ease: 'suave', label: 'Exhala · inclínate sobre la espinilla', esfuerzo: 0.9 },
+    { pose: palomaAlta(0), dur: 4, ease: 'suave', label: 'Inhala · pierna de atrás estirada', esfuerzo: 0.4, manos: manosPaloma },
+    { pose: palomaAlta(16), dur: 6, ease: 'suave', label: 'Exhala · deja caer el peso sobre la espinilla', esfuerzo: 0.9, manos: manosPaloma },
   ],
   videoUrl: 'https://www.youtube.com/watch?v=r6Fq0ho_vXM',
 };
 
-// Seated piriformis: one leg straight, the other crossed over; the opposite arm pulls the knee
-const piriforme = (tiron: number): Pose =>
-  P({ rootPitch: 2 + tiron * 0.3, spineTwist: tiron * 0.6, chestTwist: tiron, headTurn: tiron * 0.5, hipRFlex: 90, hipRAbd: 4, kneeR: 0, ankleR: 10, hipLFlex: 140, hipLAbd: -20, hipLRot: -10, kneeL: 135, ankleL: 10 });
+// Seated piriformis (guide video): on a chair, ankle over the opposite knee, chest forward with a long back
+const piriforme = (bajo: number): Pose =>
+  P({ rootPitch: 4 + bajo, headFlex: -4, hipRFlex: 88 + bajo, hipRAbd: 6, kneeR: 90, ankleR: 0, hipLFlex: 97 + bajo, hipLAbd: 38, hipLRot: 78, kneeL: 105, ankleL: 0 });
 const manosPiriforme: ObjetivoMano[] = [
-  { mano: 'R', a: 'rodillaL', off: [0.07, 0, 0.02], codo: [-0.5, -0.5, 0.6] },
-  { mano: 'L', a: 'pelvis', off: [0.15, -0.06, -0.28], codo: [0.3, -0.2, -1], mundo: true },
+  { mano: 'L', a: 'rodillaL', off: [0, 0.08, 0.03], codo: [1, -0.3, 0] },
+  { mano: 'R', a: 'tobilloL', off: [0, 0.05, 0.02], codo: [-1, -0.3, 0] },
 ];
 const piriformisSeated: EjercicioVisual = {
   id: 'piriformis-seated',
   titulo: 'Piriforme sentado',
   bloque: 'descompresion',
-  camara: { pos: [1.9, 1.4, 2.3], mira: [0, 0.35, 0.2] },
+  camara: { pos: [2.2, 1.4, 2.2], mira: [0, 0.6, 0.15] },
   ancla: 'pelvis',
-  props: [{ tipo: 'esterilla' }],
+  en: [0, 0.6, 0],
+  suelo: false,
+  props: [{ tipo: 'banco', pos: [0, 0.24, -0.05], tam: [0.5, 0.48, 0.38] }],
   primarios: ['gluteo.L', 'rotadores.L'],
   estabilizadores: [],
   respiracion: true,
   keyframes: [
-    { pose: piriforme(0), dur: 4, ease: 'suave', label: 'Inhala · espalda larga', esfuerzo: 0.4, manos: manosPiriforme },
-    { pose: piriforme(20), dur: 6, ease: 'suave', label: 'Exhala · lleva la rodilla al hombro contrario', esfuerzo: 0.9, manos: manosPiriforme },
+    { pose: piriforme(0), dur: 4, ease: 'suave', label: 'Inhala · pecho alto, tobillo sobre la rodilla', esfuerzo: 0.4, manos: manosPiriforme },
+    { pose: piriforme(28), dur: 6, ease: 'suave', label: 'Exhala · inclínate adelante con la espalda larga', esfuerzo: 0.9, manos: manosPiriforme },
   ],
   videoUrl: 'https://www.youtube.com/watch?v=MGY4j-gB2iE',
 };
