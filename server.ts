@@ -220,7 +220,7 @@ app.delete('/api/asistente/tokens/:id', async (req, res) => {
   catch (err: any) { res.status(500).json({ error: err?.message || 'No se pudo revocar el token' }); }
 });
 
-// Claude connector (MCP) to edit the gym routines from the user's own Claude: Settings → Connectors → custom connector
+// Claude connector (MCP): reads the agenda/timetable and edits the gym routines from the user's own Claude: Settings → Connectors → custom connector
 // with https://<site>/api/mcp?token=<personal token from the app>. Stateless Streamable HTTP: JSON-RPC in, JSON out.
 app.post('/api/mcp', async (req, res) => {
   try {
@@ -232,15 +232,16 @@ app.post('/api/mcp', async (req, res) => {
     }
     res.setHeader('Cache-Control', 'no-store');
     const store = storeRutinas(sb, userId);
+    const agenda = { proximos: (dias: number) => proximosDelUsuario(sb, userId, dias) };
     if (Array.isArray(req.body)) {
-      const respuestas = (await Promise.all(req.body.slice(0, 20).map((m: any) => atenderMcp(store, m)))).filter(Boolean);
+      const respuestas = (await Promise.all(req.body.slice(0, 20).map((m: any) => atenderMcp(store, m, agenda)))).filter(Boolean);
       return respuestas.length ? res.json(respuestas) : res.status(202).end();
     }
-    const respuesta = await atenderMcp(store, req.body);
+    const respuesta = await atenderMcp(store, req.body, agenda);
     return respuesta ? res.json(respuesta) : res.status(202).end();
   } catch (err: any) {
     console.warn('[mcp]', err?.message || err);
-    res.status(500).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32603, message: 'Error interno al leer o guardar las rutinas' } });
+    res.status(500).json({ jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32603, message: 'Error interno al leer la agenda o las rutinas' } });
   }
 });
 app.get('/api/mcp', (req, res) => {

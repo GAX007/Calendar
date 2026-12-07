@@ -113,3 +113,31 @@ test('las rutinas de la nube conservan las series tachadas en el móvil', () => 
   assert.equal(r.exercises[0].weight, '125 kg');
   assert.equal(r.exercises[1].completedSets, undefined);
 });
+
+test('ver_agenda: lista el horario con la agenda conectada y acota los días', async () => {
+  const s = memoria(INITIAL_GYM_ROUTINES);
+  let pedidos: number[] = [];
+  const agenda = {
+    async proximos(dias: number) {
+      pedidos.push(dias);
+      return {
+        ahora: '2026-12-07T16:00', zona: 'Europe/Madrid' as const, resumen_hoy: 'Tienes una clase.',
+        actividades: [
+          { id: 'evento:a:2026-12-07T19:30', clase: 'evento' as const, fecha: '2026-12-07', inicio: '19:30', fin: '21:00', titulo: 'Física', area: 'Uni' },
+          { id: 'estudio:b:2026-12-08T09:00', clase: 'estudio' as const, fecha: '2026-12-08', inicio: '09:00', fin: '10:00', titulo: 'Repasar KP2' },
+        ],
+        entregas: [{ uid: 'e1', titulo: 'Práctica 3', vence: '2026-12-09T23:06', tipo: 'entrega', asignatura: 'FIS' }],
+      };
+    },
+  };
+  const lista = await atenderMcp(s, { jsonrpc: '2.0', id: 1, method: 'tools/list' }, agenda) as any;
+  assert.equal(lista.result.tools[0].name, 'ver_agenda');
+  const r = await llamarHerramienta(s, 'ver_agenda', { dias: 30 }, agenda) as any;
+  assert.deepEqual(pedidos, [7]);
+  assert.match(r.content[0].text, /lunes 2026-12-07:\n· 19:30–21:00 Física \[clase\/evento, Uni\]/);
+  assert.match(r.content[0].text, /2026-12-09 23:06 Práctica 3 \(FIS\)/);
+  assert.equal(r.structuredContent.actividades.length, 2);
+  await llamarHerramienta(s, 'ver_agenda', {}, agenda);
+  assert.deepEqual(pedidos, [7, 2]);
+  assert.equal((await llamarHerramienta(s, 'ver_agenda', {}) as any).isError, true);
+});

@@ -3,12 +3,18 @@
 // the routines through these tools; every routine is validated against src/types.ts GymRoutine, so the iOS app and the
 // web always draw it with the same design. Pure: the database comes in as a `RutinasStore` (servidor/rutinasGym.ts).
 import type { ExerciseItem, GymRoutine, WorkoutKind } from '../types';
+import type { Proximos } from './proximos';
 
 export interface RutinasStore {
   listar(): Promise<GymRoutine[]>;
   guardar(rutina: GymRoutine, posicion?: number): Promise<void>;
   borrar(id: string): Promise<boolean>;
   reemplazar(rutinas: GymRoutine[]): Promise<void>;
+}
+
+// Read-only agenda for outside apps (classes, agenda tasks, study blocks and deliverables): proximos.ts
+export interface AgendaLector {
+  proximos(dias: number): Promise<Proximos>;
 }
 
 const DIAS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -200,17 +206,57 @@ export const HERRAMIENTAS = [
   },
 ];
 
-export const INSTRUCCIONES = 'Rutinas de gym de la app CalendarAsist. Antes de cambiar nada llama a ver_rutinas y respeta el formato: '
+export const HERRAMIENTA_AGENDA = {
+  name: 'ver_agenda',
+  title: 'Ver la agenda y los horarios',
+  description: 'Lo que tiene el usuario desde ahora hasta dentro de N días (hora de Madrid): clases y eventos del horario, '
+    + 'tareas de la agenda con hora, bloques de estudio del plan y entregas que vencen. Solo lectura. Incluye un resumen de hoy.',
+  inputSchema: {
+    type: 'object',
+    properties: { dias: { type: 'integer', minimum: 1, maximum: 7, description: 'Cuántos días mirar, contando hoy (1 = solo lo que queda de hoy). Por defecto 2.' } },
+  },
+  annotations: { readOnlyHint: true },
+};
+
+const CLASES: Record<string, string> = { evento: 'clase/evento', tarea: 'tarea', estudio: 'estudio' };
+const DIAS_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+const diaLegible = (fecha: string) => `${DIAS_SEMANA[new Date(`${fecha}T12:00:00Z`).getUTCDay()]} ${fecha}`;
+
+export function textoAgenda(p: Proximos, dias: number): string {
+  const lineas = [`Ahora: ${p.ahora} (${p.zona}). Próximos ${dias} día(s).`];
+  if (p.resumen_hoy) lineas.push(`Resumen de hoy: ${p.resumen_hoy}`);
+  if (!p.actividades.length) lineas.push('', 'No hay nada más en el horario.');
+  let dia = '';
+  for (const a of p.actividades) {
+    if (a.fecha !== dia) { dia = a.fecha; lineas.push('', `${diaLegible(dia)}:`); }
+    lineas.push(`· ${a.inicio}${a.fin ? `–${a.fin}` : ''} ${a.titulo} [${CLASES[a.clase] || a.clase}${a.area ? `, ${a.area}` : ''}]`);
+  }
+  if (p.entregas.length) {
+    lineas.push('', 'Entregas:');
+    for (const e of p.entregas) lineas.push(`· ${e.vence.replace('T', ' ').slice(0, 16)} ${e.titulo}${e.asignatura ? ` (${e.asignatura})` : ''}`);
+  }
+  return lineas.join('\n');
+}
+
+export const INSTRUCCIONES = 'Agenda, horarios y rutinas de gym de la app CalendarAsist. Para el horario, las clases, las tareas o las '
+  + 'entregas usa ver_agenda (solo lectura). Rutinas de gym de la app CalendarAsist. Antes de cambiar nada llama a ver_rutinas y respeta el formato: '
   + 'título "DÍA: Nombre", setsReps empezando por el número de series, descansos en restSeconds, calentamiento en warmup '
   + '(primera línea = título) y bloques de contraste con prefijos A1/A2/B. Conserva los ids de lo que no cambie.';
 
 const resumen = (r: GymRoutine) => `«${r.title}» (${r.exercises.length} ejercicios${r.targetDays?.length ? `, ${r.targetDays.join(' y ')}` : ''})`;
 
-export async function llamarHerramienta(store: RutinasStore, nombre: string, args: Record<string, unknown> = {}) {
+export async function llamarHerramienta(store: RutinasStore, nombre: string, args: Record<string, unknown> = {}, agenda?: AgendaLector) {
   const ok = (text: string, extra?: unknown) => ({ content: [{ type: 'text', text }], ...(extra ? { structuredContent: extra } : {}) });
   const error = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
   try {
     switch (nombre) {
+      case 'ver_agenda': {
+        if (!agenda) return error('La agenda no está disponible en este conector.');
+        const pedido = Number(args.dias);
+        const dias = Number.isFinite(pedido) && pedido > 0 ? Math.min(7, Math.max(1, Math.round(pedido))) : 2;
+        const p = await agenda.proximos(dias);
+        return ok(textoAgenda(p, dias), p);
+      }
       case 'ver_rutinas': {
         const rutinas = await store.listar();
         if (!rutinas.length) return ok('No hay rutinas todavía. Crea una con guardar_rutina.', { rutinas: [] });
@@ -247,7 +293,7 @@ export async function llamarHerramienta(store: RutinasStore, nombre: string, arg
 interface Peticion { jsonrpc?: string; id?: string | number | null; method?: string; params?: any }
 
 // One message in, its answer out (null for notifications, which get no answer)
-export async function atenderMcp(store: RutinasStore, msg: Peticion): Promise<Record<string, unknown> | null> {
+export async function atenderMcp(store: RutinasStore, msg: Peticion, agenda?: AgendaLector): Promise<Record<string, unknown> | null> {
   const responder = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id ?? null, result });
   const fallo = (code: number, message: string) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fallo(-32600, 'Petición JSON-RPC no válida');
@@ -258,16 +304,16 @@ export async function atenderMcp(store: RutinasStore, msg: Peticion): Promise<Re
       return responder({
         protocolVersion: VERSIONES_MCP.includes(pedida) ? pedida : VERSIONES_MCP[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'calendarasist-gym', title: 'CalendarAsist · Gym', version: '1.0.0' },
+        serverInfo: { name: 'calendarasist', title: 'CalendarAsist', version: '1.1.0' },
         instructions: INSTRUCCIONES,
       });
     }
     case 'ping':
       return responder({});
     case 'tools/list':
-      return responder({ tools: HERRAMIENTAS });
+      return responder({ tools: agenda ? [HERRAMIENTA_AGENDA, ...HERRAMIENTAS] : HERRAMIENTAS });
     case 'tools/call':
-      return responder(await llamarHerramienta(store, String(msg.params?.name || ''), msg.params?.arguments || {}));
+      return responder(await llamarHerramienta(store, String(msg.params?.name || ''), msg.params?.arguments || {}, agenda));
     default:
       return fallo(-32601, `Método no soportado: ${msg.method}`);
   }
