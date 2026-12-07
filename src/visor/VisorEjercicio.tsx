@@ -10,10 +10,12 @@ interface Props {
   nombre: string;
   videoUrl: string;
   onClose: () => void;
+  // Whole screen, no backdrop: the /visor page that the iOS app opens in a web view
+  pantallaCompleta?: boolean;
 }
 
 // 3D viewer of an exercise (loaded on demand: Three.js only downloads when it opens)
-const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }) => {
+const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose, pantallaCompleta = false }) => {
   const ejercicio = EJERCICIOS_VISOR[visualId];
   const lienzo = useRef<HTMLDivElement>(null);
   const visor = useRef<Visor | null>(null);
@@ -96,13 +98,15 @@ const VisorEjercicio: React.FC<Props> = ({ visualId, nombre, videoUrl, onClose }
   const conProgreso = Boolean(ejercicio?.progreso && !estado.enHold && (ejercicio.keyframes[estado.fase]?.dur || 0) >= 5);
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-ink/50" onClick={onClose}>
+    <div className={`fixed inset-0 z-[60] flex items-end sm:items-center justify-center ${pantallaCompleta ? 'bg-[#0B1220]' : 'bg-ink/50'}`} onClick={pantallaCompleta ? undefined : onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={`Visor 3D: ${nombre}`}
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl h-[88dvh] sm:h-[680px] bg-[#0B1220] text-white rounded-t-[24px] sm:rounded-[24px] overflow-hidden flex flex-col animate-subir"
+        className={pantallaCompleta
+          ? 'w-full h-[100dvh] bg-[#0B1220] text-white overflow-hidden flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+          : 'w-full sm:max-w-xl h-[88dvh] sm:h-[680px] bg-[#0B1220] text-white rounded-t-[24px] sm:rounded-[24px] overflow-hidden flex flex-col animate-subir'}
       >
         <header className="flex items-start justify-between gap-3 px-4 pt-4 pb-2">
           <div className="min-w-0 flex flex-col gap-0.5">
