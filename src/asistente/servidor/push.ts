@@ -2,6 +2,7 @@
 import webpush from 'web-push';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { comprobar } from './supabase';
+import { apnsConfigurado, enviarApns } from './apns';
 
 export interface PushPayload { title: string; body: string; url?: string; tag?: string; badge?: number }
 
@@ -18,8 +19,23 @@ export function clavePublica(): string | null {
   return (process.env.VAPID_PUBLIC_KEY || '').trim() || null;
 }
 
-// Sends to every device of the user; drops subscriptions the push service no longer accepts
+// Any channel ready: web push (PWA) or APNs (iOS app)
+export function avisosConfigurados(): boolean {
+  return pushConfigurado() || apnsConfigurado();
+}
+
+// Sends to every device of the user: the iOS app (APNs) and the installed web app (web push)
 export async function enviarPush(sb: SupabaseClient, userId: string, payload: PushPayload): Promise<{ enviados: number; fallidos: number }> {
+  const nativo = await enviarApns(sb, userId, payload).catch((err) => {
+    console.warn('[Asistente] APNs:', err?.message || err);
+    return { enviados: 0, fallidos: 1 };
+  });
+  const web = await enviarWebPush(sb, userId, payload);
+  return { enviados: nativo.enviados + web.enviados, fallidos: nativo.fallidos + web.fallidos };
+}
+
+// Drops subscriptions the push service no longer accepts
+async function enviarWebPush(sb: SupabaseClient, userId: string, payload: PushPayload): Promise<{ enviados: number; fallidos: number }> {
   if (!pushConfigurado()) return { enviados: 0, fallidos: 0 };
   const subs = comprobar(await sb.from('push_suscripciones').select('*').eq('user_id', userId), 'push_suscripciones') || [];
   let enviados = 0, fallidos = 0;

@@ -17,6 +17,10 @@
 [functions."asistente"]
   schedule = "*/15 * * * *"
 
+# Plan en la isla dinámica del iPhone (Live Activities por push)
+[functions."isla"]
+  schedule = "* * * * *"
+
 # Direct sync-now endpoint
 [[redirects]]
   from = "/sync-now"

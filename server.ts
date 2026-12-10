@@ -29,7 +29,9 @@ import { MoodleStore } from './src/services/moodleStore';
 import { ejecutarAsistente, TAREAS, type Tarea } from './src/asistente/servidor/tareas';
 import { accesoMoodle, clienteServicio, esCalendarioPropietario, respuestaMoodleAjena, usuarioDeToken } from './src/asistente/servidor/supabase';
 import { normalizarInterpretacion, promptAsistente, TIPOS_ACCION, type ContextoAsistente } from './src/asistente/interpretar';
-import { clavePublica, enviarPush, pushConfigurado } from './src/asistente/servidor/push';
+import { avisosConfigurados, clavePublica, enviarPush, pushConfigurado } from './src/asistente/servidor/push';
+import { registrarDispositivo, borrarDispositivo } from './src/asistente/servidor/apns';
+import { guardarTokensIsla } from './src/asistente/servidor/isla';
 import { interpretarConOpenAI, MODELO_INTERPRETAR, MODELO_TRANSCRIBIR, openaiDisponible, transcribirConOpenAI } from './src/asistente/servidor/openai';
 import { atenderMcp } from './src/asistente/mcpGym';
 import { storeRutinas } from './src/asistente/servidor/rutinasGym';
@@ -120,10 +122,36 @@ app.post('/api/asistente/push/baja', async (req, res) => {
   res.json({ ok: true });
 });
 
+// iOS app: the APNs device token of this iPhone
+app.post('/api/asistente/push/dispositivo', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  try {
+    await registrarDispositivo(clienteServicio(), user.id, String(req.body?.token || ''), 'ios');
+    res.json({ ok: true, push_configurado: avisosConfigurados() });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'No se pudo registrar el dispositivo' });
+  }
+});
+app.delete('/api/asistente/push/dispositivo', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  try { await borrarDispositivo(clienteServicio(), user.id, String(req.body?.token || '')); res.json({ ok: true }); }
+  catch (err: any) { res.status(500).json({ error: err?.message || 'No se pudo borrar el dispositivo' }); }
+});
+
+// iOS app: tokens of the plan in the Dynamic Island (push-to-start and the one showing) and the on/off setting
+app.post('/api/asistente/isla', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  try { await guardarTokensIsla(clienteServicio(), user.id, req.body); res.json({ ok: true }); }
+  catch (err: any) { res.status(400).json({ error: err?.message || 'No se pudo guardar' }); }
+});
+
 app.post('/api/asistente/push/prueba', async (req, res) => {
   const user = await requireUser(req, res);
   if (!user) return;
-  if (!pushConfigurado()) return res.status(503).json({ error: 'Faltan VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY en el servidor' });
+  if (!avisosConfigurados()) return res.status(503).json({ error: 'Faltan las claves de notificaciones (APNS_* o VAPID_*) en el servidor' });
   try {
     const r = await enviarPush(clienteServicio(), user.id, { title: 'Avisos activados', body: 'Así te llegarán los avisos de CalendarAsist.', url: '/', tag: 'prueba' });
     res.json(r);
