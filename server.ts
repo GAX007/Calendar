@@ -26,6 +26,8 @@ import {
   updateEntregasEstado,
 } from './src/services/moodleSyncService';
 import { MoodleStore } from './src/services/moodleStore';
+import { cambiarTemporizador, verTemporizador } from './src/temporizador/servidor';
+import { leerAccion } from './src/temporizador/logica';
 import { ejecutarAsistente, TAREAS, type Tarea } from './src/asistente/servidor/tareas';
 import { accesoMoodle, clienteServicio, esCalendarioPropietario, respuestaMoodleAjena, usuarioDeToken } from './src/asistente/servidor/supabase';
 import { normalizarInterpretacion, promptAsistente, TIPOS_ACCION, type ContextoAsistente } from './src/asistente/interpretar';
@@ -227,6 +229,26 @@ app.get('/api/asistente/proximos', async (req, res) => {
     res.status(500).json({ error: 'No se pudo leer la agenda' });
   }
 });
+
+// The study hour, shared by the iPhone and the floating circle of the Mac and Windows (src/temporizador).
+// Same personal token as the shortcut.
+const temporizador: express.RequestHandler = async (req, res) => {
+  try {
+    const sb = clienteServicio();
+    const userId = await usuarioDeTokenAtajo(sb, req.headers.authorization);
+    if (!userId) return res.status(401).json({ error: 'Token no válido. Crea uno en la app: Tú → Atajo de iPhone.' });
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    if (req.method === 'GET') return res.json(await verTemporizador(sb, userId));
+    const accion = leerAccion(req.body);
+    if (!accion) return res.status(400).json({ error: 'Acción no válida' });
+    res.json(await cambiarTemporizador(sb, userId, accion));
+  } catch (err: any) {
+    console.warn('[asistente/temporizador]', err?.message || err);
+    res.status(500).json({ error: 'No se pudo usar el temporizador' });
+  }
+};
+app.get('/api/asistente/temporizador', temporizador);
+app.post('/api/asistente/temporizador', temporizador);
 
 // Personal tokens for the shortcut: created and revoked from the app (signed in); shown only once
 app.get('/api/asistente/tokens', async (req, res) => {
