@@ -4,6 +4,7 @@
 // web always draw it with the same design. Pure: the database comes in as a `RutinasStore` (servidor/rutinasGym.ts).
 import type { ExerciseItem, GymRoutine, WorkoutKind } from '../types';
 import type { Proximos } from './proximos';
+import { cambiarAgenda, HERRAMIENTAS_CONTROL, verTodo, type ControlBackend } from './mcpControl';
 
 export interface RutinasStore {
   listar(): Promise<GymRoutine[]>;
@@ -239,13 +240,14 @@ export function textoAgenda(p: Proximos, dias: number): string {
 }
 
 export const INSTRUCCIONES = 'Agenda, horarios y rutinas de gym de la app CalendarAsist. Para el horario, las clases, las tareas o las '
-  + 'entregas usa ver_agenda (solo lectura). Rutinas de gym de la app CalendarAsist. Antes de cambiar nada llama a ver_rutinas y respeta el formato: '
+  + 'entregas usa ver_agenda (solo lectura); para verlo todo con sus identificadores, ver_todo, y para cambiar el horario, las entregas o '
+  + 'poner un plan de estudio, cambiar_agenda. Rutinas de gym de la app CalendarAsist. Antes de cambiar nada llama a ver_rutinas y respeta el formato: '
   + 'título "DÍA: Nombre", setsReps empezando por el número de series, descansos en restSeconds, calentamiento en warmup '
   + '(primera línea = título) y bloques de contraste con prefijos A1/A2/B. Conserva los ids de lo que no cambie.';
 
 const resumen = (r: GymRoutine) => `«${r.title}» (${r.exercises.length} ejercicios${r.targetDays?.length ? `, ${r.targetDays.join(' y ')}` : ''})`;
 
-export async function llamarHerramienta(store: RutinasStore, nombre: string, args: Record<string, unknown> = {}, agenda?: AgendaLector) {
+export async function llamarHerramienta(store: RutinasStore, nombre: string, args: Record<string, unknown> = {}, agenda?: AgendaLector, control?: ControlBackend) {
   const ok = (text: string, extra?: unknown) => ({ content: [{ type: 'text', text }], ...(extra ? { structuredContent: extra } : {}) });
   const error = (text: string) => ({ content: [{ type: 'text', text }], isError: true });
   try {
@@ -256,6 +258,15 @@ export async function llamarHerramienta(store: RutinasStore, nombre: string, arg
         const dias = Number.isFinite(pedido) && pedido > 0 ? Math.min(7, Math.max(1, Math.round(pedido))) : 2;
         const p = await agenda.proximos(dias);
         return ok(textoAgenda(p, dias), p);
+      }
+      case 'ver_todo': {
+        if (!control) return error('La agenda no está disponible en este conector.');
+        return ok(await verTodo(control, args));
+      }
+      case 'cambiar_agenda': {
+        if (!control) return error('La agenda no está disponible en este conector.');
+        const r = await cambiarAgenda(control, args);
+        return r.ok ? ok(r.texto, { deshacer: r.deshacer }) : error(r.texto);
       }
       case 'ver_rutinas': {
         const rutinas = await store.listar();
@@ -293,7 +304,7 @@ export async function llamarHerramienta(store: RutinasStore, nombre: string, arg
 interface Peticion { jsonrpc?: string; id?: string | number | null; method?: string; params?: any }
 
 // One message in, its answer out (null for notifications, which get no answer)
-export async function atenderMcp(store: RutinasStore, msg: Peticion, agenda?: AgendaLector): Promise<Record<string, unknown> | null> {
+export async function atenderMcp(store: RutinasStore, msg: Peticion, agenda?: AgendaLector, control?: ControlBackend): Promise<Record<string, unknown> | null> {
   const responder = (result: unknown) => ({ jsonrpc: '2.0', id: msg.id ?? null, result });
   const fallo = (code: number, message: string) => ({ jsonrpc: '2.0', id: msg.id ?? null, error: { code, message } });
   if (!msg || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') return fallo(-32600, 'Petición JSON-RPC no válida');
@@ -304,16 +315,16 @@ export async function atenderMcp(store: RutinasStore, msg: Peticion, agenda?: Ag
       return responder({
         protocolVersion: VERSIONES_MCP.includes(pedida) ? pedida : VERSIONES_MCP[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'calendarasist', title: 'CalendarAsist', version: '1.1.0' },
+        serverInfo: { name: 'calendarasist', title: 'CalendarAsist', version: '1.2.0' },
         instructions: INSTRUCCIONES,
       });
     }
     case 'ping':
       return responder({});
     case 'tools/list':
-      return responder({ tools: agenda ? [HERRAMIENTA_AGENDA, ...HERRAMIENTAS] : HERRAMIENTAS });
+      return responder({ tools: [...(agenda ? [HERRAMIENTA_AGENDA] : []), ...(control ? HERRAMIENTAS_CONTROL : []), ...HERRAMIENTAS] });
     case 'tools/call':
-      return responder(await llamarHerramienta(store, String(msg.params?.name || ''), msg.params?.arguments || {}, agenda));
+      return responder(await llamarHerramienta(store, String(msg.params?.name || ''), msg.params?.arguments || {}, agenda, control));
     default:
       return fallo(-32601, `Método no soportado: ${msg.method}`);
   }

@@ -37,6 +37,7 @@ import { guardarTokensIsla } from './src/asistente/servidor/isla';
 import { interpretarConOpenAI, MODELO_INTERPRETAR, MODELO_TRANSCRIBIR, openaiDisponible, transcribirConOpenAI } from './src/asistente/servidor/openai';
 import { atenderMcp } from './src/asistente/mcpGym';
 import { storeRutinas } from './src/asistente/servidor/rutinasGym';
+import { controlServidor } from './src/asistente/servidor/control';
 import { crearTokenAtajo, listarTokensAtajo, proximosDelUsuario, revocarTokenAtajo, turnoAtajo, usuarioDeTokenAtajo } from './src/asistente/servidor/atajo';
 
 // Normalize Netlify function URLs (/.netlify/functions/api/* -> /api/* or stripped /* -> /api/*)
@@ -270,7 +271,7 @@ app.delete('/api/asistente/tokens/:id', async (req, res) => {
   catch (err: any) { res.status(500).json({ error: err?.message || 'No se pudo revocar el token' }); }
 });
 
-// Claude connector (MCP): reads the agenda/timetable and edits the gym routines from the user's own Claude: Settings → Connectors → custom connector
+// Claude connector (MCP), also used by Jarvis: sees and changes the agenda, the study plan and the gym routines (mcpControl.ts, mcpGym.ts). From the user's own Claude: Settings → Connectors → custom connector
 // with https://<site>/api/mcp?token=<personal token from the app>. Stateless Streamable HTTP: JSON-RPC in, JSON out.
 app.post('/api/mcp', async (req, res) => {
   try {
@@ -283,11 +284,12 @@ app.post('/api/mcp', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const store = storeRutinas(sb, userId);
     const agenda = { proximos: (dias: number) => proximosDelUsuario(sb, userId, dias) };
+    const control = controlServidor(sb, userId);
     if (Array.isArray(req.body)) {
-      const respuestas = (await Promise.all(req.body.slice(0, 20).map((m: any) => atenderMcp(store, m, agenda)))).filter(Boolean);
+      const respuestas = (await Promise.all(req.body.slice(0, 20).map((m: any) => atenderMcp(store, m, agenda, control)))).filter(Boolean);
       return respuestas.length ? res.json(respuestas) : res.status(202).end();
     }
-    const respuesta = await atenderMcp(store, req.body, agenda);
+    const respuesta = await atenderMcp(store, req.body, agenda, control);
     return respuesta ? res.json(respuesta) : res.status(202).end();
   } catch (err: any) {
     console.warn('[mcp]', err?.message || err);

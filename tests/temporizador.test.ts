@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { alDia, aplicar, HORA_MS, leer, leerAccion, VACIO, type Accion, type Temporizador } from '../src/temporizador/logica';
+import { alDia, aplicar, HORA_MS, SIN_FIN_MS, leer, leerAccion, VACIO, type Accion, type Temporizador } from '../src/temporizador/logica';
 import { cambiarTemporizador, verTemporizador } from '../src/temporizador/servidor';
 
 const T0 = 1_790_000_000_000, MIN = 60_000;
@@ -8,7 +8,7 @@ const id = () => 'hora-de-prueba-1';
 const haz = (t: Temporizador, a: Accion, ahora: number) => aplicar(t, a, ahora, id);
 
 describe('Temporizador compartido', () => {
-  const corre = haz(VACIO, { accion: 'empezar', tipo: 'leer' }, T0);
+  const corre = haz(VACIO, { accion: 'empezar', tipo: 'leer' }, T0);      // a closed hour, as the versions before start it
 
   it('Empieza, se pausa y sigue sin perder ni ganar tiempo', () => {
     assert.equal(corre.hora?.desde, T0);
@@ -47,6 +47,51 @@ describe('Temporizador compartido', () => {
       { accion: 'poner', cambio: 1, hora: { ...corre.hora, duracion: 1e12 } }]) assert.equal(leerAccion(b), null);
     assert.deepEqual(leer('basura'), VACIO);
     assert.deepEqual(leer(JSON.parse(JSON.stringify(corre))), corre);
+  });
+  it('Sin final: cada rato cuenta, se pause o se termine', () => {
+    let n = 0; const ids = () => `rato-numero-${++n}`;
+    const va = (t: Temporizador, a: Accion, min: number) => aplicar(t, a, T0 + min * MIN, ids);
+    let t = va(VACIO, { accion: 'empezar', tipo: 'estudiar', libre: true }, 0);
+    assert.equal(t.hora?.duracion, SIN_FIN_MS);
+    t = va(t, { accion: 'pausar' }, 50);
+    assert.deepEqual([t.hora?.desde, t.hora?.acumulado, t.tramos.map(x => x.hecho / MIN)], [null, 0, [50]]);
+    assert.equal(va(t, { accion: 'pausar' }, 55), t);
+    t = va(t, { accion: 'seguir' }, 60);
+    t = va(t, { accion: 'dejar' }, 80);
+    assert.equal(t.hora, null);
+    assert.deepEqual(t.tramos.map(x => [x.id, x.hecho / MIN]), [['rato-numero-1', 50], ['rato-numero-2', 20]]);
+    assert.deepEqual(t.hechas, []);           // an iPhone not updated must not pay these as whole hours
+  });
+  it('No se para sola: cuenta hasta que se para a mano', () => {
+    const t = haz(VACIO, { accion: 'empezar', tipo: 'leer', libre: true }, T0);
+    assert.equal(alDia(t, T0 + 30 * HORA_MS), t);
+    const fin = leer(haz(t, { accion: 'dejar' }, T0 + 30 * HORA_MS));
+    assert.deepEqual([fin.hora, fin.tramos.map(x => x.hecho / HORA_MS)], [null, [30]]);
+  });
+  it('La hora cerrada de antes también suma, entera o dejada a medias', () => {
+    assert.equal(alDia(corre, T0 + HORA_MS).tramos[0].hecho, HORA_MS);
+    assert.equal(haz(corre, { accion: 'dejar' }, T0 + 50 * MIN).tramos[0].hecho, 50 * MIN);
+  });
+  it('Del iPhone se cogen los ratos y lo gastado aunque su hora sea vieja', () => {
+    const hoy = '2026-12-26', rato = { id: 'rato-sin-red', tipo: 'leer' as const, fin: T0 - MIN, hecho: 10 * MIN };
+    const pon = (x: any) => leerAccion({ accion: 'poner', hora: null, cambio: 0, ...x })!;
+    const t = haz(corre, pon({ tramos: [rato], gasto: { dia: hoy, min: 5, cambio: T0 } }), T0 + MIN);
+    assert.deepEqual([t.hora, t.tramos, t.gasto?.min], [corre.hora, [rato], 5]);
+    assert.equal(haz(t, pon({ tramos: [rato], gasto: { dia: hoy, min: 9, cambio: T0 - 1 } }), T0 + MIN), t);
+    assert.equal(haz(t, pon({ tramos: [{ ...rato, hecho: 8 * MIN }] }), T0 + MIN).tramos[0].hecho, 8 * MIN); // stopped before somewhere else
+    assert.equal(haz(t, pon({ tramos: [{ ...rato, hecho: 12 * MIN }] }), T0 + MIN), t);
+    assert.equal(haz(corre, pon({ cambio: T0 + 9 * MIN }), T0 + 10 * MIN).tramos[0].hecho, 9 * MIN);   // the one it takes away
+    assert.equal(haz(t, pon({ tramos: [{ ...rato, id: 'rato-de-hace-un-mes', fin: T0 - 700 * HORA_MS }] }), T0 + MIN), t);
+    assert.equal(haz(t, pon({ tramos: [{ ...rato, id: 'x' }, { ...rato, id: 'rato-imposible', hecho: 1e12 }], gasto: { dia: 'ayer', min: -1, cambio: 9e14 } }), T0 + MIN), t);
+  });
+  it('Los días de la racha: se guardan, se juntan y no se repiten', () => {
+    const pon = (dias: any) => leerAccion({ accion: 'poner', hora: null, cambio: 0, dias })!;
+    const lunes = { dia: '2026-12-21', estudio: 1800, ahorrado: 7200, meta: 30 }, martes = { ...lunes, dia: '2026-12-22' };
+    const t = haz(haz(VACIO, pon([martes]), T0), pon([lunes]), T0);
+    assert.deepEqual(leer(JSON.parse(JSON.stringify(t))).dias, [lunes, martes]);
+    assert.equal(haz(t, pon([lunes, { ...martes, estudio: 5, ahorrado: 0 }]), T0), t);        // just reinstalled
+    assert.equal(haz(t, pon([{ ...martes, meta: 60 }]), T0).dias[1].meta, 60);
+    assert.equal(haz(t, pon([{ ...lunes, dia: 'ayer' }, { ...lunes, dia: '2026-12-20', estudio: -1 }, null]), T0), t);
   });
   it('Guarda solo al cambiar y siempre en la fila de su dueño', async () => {
     const filas = new Map<string, any>(); let escrituras = 0;

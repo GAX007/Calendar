@@ -35,6 +35,13 @@ export function expandEventos(eventos: Evento[], desde: string, hasta: string): 
     task_uid: null, evento_id: e.id, titulo: e.titulo, tipo: e.tipo, version_minima: false, reemplaza_a: null,
   }))).sort(sortBlocks);
 }
+// Study the user (or Jarvis) fixed by hand is a fixed event whose id carries the deliverable, "estudio:<uid>|<random>"
+// ("estudio:|…" when it belongs to none). It survives every replanning, and its hours count for the deliverable.
+export const uidDeEstudio = (id: string): string | null => id.startsWith('estudio:') ? id.slice(8, id.lastIndexOf('|')) || null : null;
+export function minutosFijados(eventos: Evento[], uid: string, deadline: string): number {
+  return eventos.filter(e => uidDeEstudio(e.id) === uid && e.fecha_inicio <= deadline.slice(0, 10))
+    .reduce((n, e) => n + sum(expandEventos([e], e.fecha_inicio, deadline.slice(0, 10)).filter(b => blockEnd(b) <= deadline)), 0);
+}
 function subtract(slots: Slot[], fecha: string, start: number, end: number): Slot[] {
   return slots.flatMap(s => s.fecha !== fecha || end <= s.start || start >= s.end ? [s] : [
     ...(start > s.start ? [{ ...s, end: start }] : []),
@@ -114,7 +121,7 @@ export function generatePlan(input: PlanInput): Plan {
   const en_riesgo: Plan['en_riesgo'] = [];
   for (const { t, estimate, deadline } of tasks) {
     const tipo = t.tipo_trabajo || 'profundo';
-    const done = sum(history.filter(b => b.task_uid === t.uid));
+    const done = sum(history.filter(b => b.task_uid === t.uid)) + minutosFijados(input.eventos, t.uid, deadline);
     const remaining = Math.max(0, estimate - done);
     if (remaining === 0) continue;
     if (!Number.isFinite(estimate) || estimate <= 0 || (t.min_viable_min != null && (!Number.isInteger(t.min_viable_min) || t.min_viable_min <= 0))) throw new Error(`Estimación inválida: ${t.titulo}`);
@@ -255,7 +262,8 @@ export function assessSavedPlan(input: PlanInput): Plan {
   const en_riesgo: Plan['en_riesgo'] = [];
   for (const t of input.entregas.filter(t => t.estado === 'pendiente' && !t.oculta_por_grupo && !t.borrada_en_moodle && (t.uid.startsWith('uni:') || madridLocal(t.deadline_utc).slice(0, 10) >= input.ahora_local.slice(0, 10)))) {
     const valid = projection.filter(b => b.task_uid === t.uid && blockEnd(b) <= madridLocal(t.deadline_utc));
-    const missing = Math.ceil(Number(t.horas_est ?? 2) * Number(t.factor_calibracion ?? 1) * 60) - sum(valid);
+    const missing = Math.ceil(Number(t.horas_est ?? 2) * Number(t.factor_calibracion ?? 1) * 60) - sum(valid)
+      - minutosFijados(input.eventos, t.uid, madridLocal(t.deadline_utc));
     if (missing > 0) en_riesgo.push({ task_uid: t.uid, titulo: t.titulo, horas_pendientes: round(missing / 60),
       motivo: valid.some(b => b.version_minima) ? 'Solo está guardada la versión mínima; queda trabajo pendiente' : 'No hay suficientes horas guardadas antes del plazo' });
   }

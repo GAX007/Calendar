@@ -52,7 +52,7 @@ export interface Resultado {
 }
 
 // The planner row of an event, as the RPC expects it (rows carry extra columns and HH:mm:ss times)
-function eventoLimpio(e: Evento): Evento {
+export function eventoLimpio(e: Evento): Evento {
   return { id: e.id, titulo: e.titulo, inicio_local: e.inicio_local.slice(0, 5), fin_local: e.fin_local.slice(0, 5),
     dias_semana: e.dias_semana && e.dias_semana.length ? e.dias_semana.map(Number) : null, fecha_inicio: e.fecha_inicio,
     fecha_fin: e.fecha_fin || null, tipo: e.tipo, bloqueo: e.bloqueo, area: e.area };
