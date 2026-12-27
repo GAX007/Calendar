@@ -2,9 +2,11 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { cambiarAgenda, TIPOS_CONTROL, verTodo, type ControlBackend, type Pendiente } from '../src/asistente/mcpControl';
 import { atenderMcp, llamarHerramienta } from '../src/asistente/mcpGym';
+import { ejecutarAccionCon } from '../src/asistente/acciones';
 import { planActual } from '../src/asistente/logica';
 import { DEFAULT_PARAMETROS, type Bloque, type Evento } from '../src/planner/types';
-import type { PlannerData } from '../src/planner/data';
+import { ocupadosDeTareas, type PlannerData } from '../src/planner/data';
+import { toDbRow } from '../src/utils/tareasDb';
 import { generatePlan } from '../src/planner/engine';
 import { blockStart } from '../src/planner/time';
 import type { TaskItem } from '../src/types';
@@ -28,7 +30,7 @@ function cuenta() {
     llamadas: [] as string[],
   };
   const datos = (): PlannerData => structuredClone({ revision: String(s.rev), plan_revision: s.planRev ? String(s.planRev) : '', entregas: s.entregas, eventos: s.eventos,
-    parametros: s.parametros, bloques: s.bloques, deuda: [] });
+    parametros: s.parametros, bloques: s.bloques, deuda: [], ocupados: ocupadosDeTareas(s.tareas.map(t => toDbRow(t))) });
   const b: ControlBackend = {
     cargar: async () => ({ ahora: s.ahora, hoy: s.ahora.slice(0, 10), data: datos(), limites: undefined }),
     mutar: async (data, accion, x: any) => {
@@ -235,4 +237,67 @@ it('Por MCP: salen las dos herramientas y sin cuenta conectada no hacen nada', a
   assert.equal((await llamarHerramienta(store, 'ver_todo', {}) as any).isError, true);
   const r = await llamarHerramienta(store, 'cambiar_agenda', { acciones: [{ tipo: 'completar_tarea', tarea_id: 't1' }] }, undefined, c.b) as any;
   assert.equal(r.structuredContent.deshacer[0].tipo, 'tarea');
+});
+
+describe('Lo que escribe Jarvis manda sobre el plan automático', () => {
+  const encima = () => c.s.bloques.filter(x => x.task_uid && (c.s.tareas.some(t => t.date === x.fecha && t.time < x.fin_local && t.endTime! > x.inicio_local)
+    || c.s.eventos.some(e => !e.dias_semana && e.fecha_inicio === x.fecha && e.inicio_local < x.fin_local && e.fin_local > x.inicio_local)));
+  const minutos = () => c.s.bloques.filter(x => x.task_uid).reduce((n, x) => n + (Date.parse(`${x.fecha}T${x.fin_local}Z`) - Date.parse(`${x.fecha}T${x.inicio_local}Z`)) / 60000, 0);
+
+  it('Una tarea nueva encima del estudio lo aparta, y sigue libre al recalcular', async () => {
+    await c.haz({ tipo: 'recalcular_plan' });
+    const uno = c.estudio()[0], antes = minutos();
+    const r = await c.haz({ tipo: 'anadir_tarea', titulo: 'Trabajo', fecha: uno.fecha, inicio: uno.inicio_local, fin: uno.fin_local });
+    assert.ok(r.ok, r.texto);
+    assert.match(r.texto, /recolocado el estudio/);
+    assert.deepEqual(encima(), []);
+    assert.equal(minutos(), antes, 'el estudio va a otro hueco, no se pierde');
+    await c.haz({ tipo: 'recalcular_plan' }, { tipo: 'cambiar_ajustes', margen_min: 0 }, { tipo: 'aplazar_entrega', uid: 'm2' });
+    assert.deepEqual(encima(), []);
+  });
+  it('Si no pisa estudio, el plan guardado no se toca', async () => {
+    await c.haz({ tipo: 'recalcular_plan' });
+    c.s.llamadas.length = 0;
+    const r = await c.haz({ tipo: 'anadir_tarea', titulo: 'Trabajo', fecha: '2030-10-13', inicio: '09:00', fin: '10:00' });
+    assert.ok(r.ok && !/recolocado/.test(r.texto), r.texto);
+    assert.deepEqual(c.s.llamadas, []);
+  });
+  it('Mover una tarea encima del estudio, o deshacerlo, también lo aparta', async () => {
+    await c.haz({ tipo: 'recalcular_plan' });
+    const uno = c.estudio()[0];
+    const r = await c.haz({ tipo: 'modificar_tarea', tarea_id: 't1', fecha: uno.fecha, inicio: uno.inicio_local, fin: uno.fin_local });
+    assert.ok(r.ok, r.texto);
+    assert.deepEqual(encima(), []);
+    await c.haz({ tipo: 'recalcular_plan' });
+    await cambiarAgenda(c.b, { deshacer: r.deshacer });
+    assert.deepEqual(encima(), []);
+  });
+  it('Por voz, mover una tarea aparta el estudio aunque la tarea se guarde después', async () => {
+    await c.haz({ tipo: 'recalcular_plan' });
+    const uno = c.estudio()[0];
+    const r = await ejecutarAccionCon(c.b, { tipo: 'mover_tarea', tarea_id: 't1', titulo: 'Dentista', fecha: uno.fecha, inicio: uno.inicio_local, fin: uno.fin_local }, c.s.tareas);
+    await c.b.guardarTarea(r.tareaCambiada!);
+    assert.deepEqual(encima(), []);
+  });
+  it('Un plan ya guardado de la semana que viene también se aparta', async () => {
+    const bloque = { ...(await c.haz({ tipo: 'recalcular_plan' }), c.s.bloques.find(x => x.task_uid === 'm1')!), id: 'luego', fecha: '2030-10-15', inicio_local: '17:00', fin_local: '18:00' };
+    c.s.entregas.push(entrega('m3', { titulo: 'Para luego', deadline_utc: '2030-10-18T21:00:00Z', horas_est: 1 }));
+    c.s.bloques.push({ ...bloque, task_uid: 'm3' });
+    await c.haz({ tipo: 'anadir_tarea', titulo: 'Trabajo', fecha: '2030-10-15', inicio: '16:00', fin: '19:00' });
+    assert.deepEqual(encima(), []);
+    assert.ok(c.s.bloques.some(x => x.task_uid === 'm3' && x.fecha >= '2030-10-14'));
+  });
+  it('Un horario flexible que cambia Jarvis pasa a fijo', async () => {
+    c.s.eventos.push(evento({ id: 'flex', titulo: 'Algo', tipo: 'flexible', bloqueo: false, fecha_inicio: '2030-10-10', fecha_fin: '2030-10-10', inicio_local: '17:00', fin_local: '18:00' }));
+    const r = await c.haz({ tipo: 'modificar_evento', evento_id: 'flex', fin: '20:00' });
+    assert.ok(r.ok, r.texto);
+    const e = c.s.eventos.find(x => x.id === 'flex')!;
+    assert.ok(e.tipo === 'fijo' && e.bloqueo);
+    assert.deepEqual(encima(), []);
+  });
+  it('Las tareas hechas, sin hora o de agua no ocupan', () => {
+    const t = { title: 'Trabajo', date: LUNES, time: '11:00', end_time: '16:00', duration_minutes: 300, completed: false };
+    assert.deepEqual(ocupadosDeTareas([t, { ...t, completed: true }, { ...t, time: '' }, { ...t, title: 'Beber agua' }, { ...t, end_time: null, duration_minutes: 30 }]),
+      [{ fecha: LUNES, inicio: '11:00', fin: '16:00' }, { fecha: LUNES, inicio: '11:00', fin: '11:30' }]);
+  });
 });

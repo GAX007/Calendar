@@ -2,7 +2,9 @@ import { TaskItem } from '../types';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { cuentaActual } from '../lib/cuenta';
 import { isGoogleCalendarTask, mergeGoogleCalendarSnapshot } from '../utils/googleCalendarSnapshot';
-import { fromDbRow, toDbRow } from '../utils/tareasDb';
+import { fromDbRow, toDbRow, isHydrationTask } from '../utils/tareasDb';
+
+export { isHydrationTask };
 
 export { fromDbRow, toDbRow } from '../utils/tareasDb';
 
@@ -15,21 +17,6 @@ function getStorageKey(userId?: string): string {
 // Only a signed-in account writes to Supabase; the guest stays on this device.
 function cloudUser(userId?: string): string | null {
   return isSupabaseConfigured() && supabase && userId ? userId : null;
-}
-
-
-// Hydration task detection filter
-export function isHydrationTask(task: TaskItem): boolean {
-  if (!task) return false;
-  const title = (task.title || '').toLowerCase();
-  const notes = (task.notes || '').toLowerCase();
-  if (title.includes('hidratac') || notes.includes('hidratac')) return true;
-  if (title.includes('agua a sorbos') || title.includes('sorbos constantes')) return true;
-  if (/(?:tomar[eé]|beber[eé]|beber).*(?:ml|litro|agua)/i.test(title)) return true;
-  if (/(?:ml|litro).*agua/i.test(title)) return true;
-  if (/^tomar[eé]\s+\d+\s*ml/i.test(title)) return true;
-  if (/^beber[eé]\s+/i.test(title)) return true;
-  return false;
 }
 
 // LocalStorage helpers: each account (and the guest) has its own key and nothing is seeded,

@@ -19,11 +19,12 @@ function checked<T>(result: { data: T; error: { message: string } | null }): T {
   }
   return result.data;
 }
-async function rows(table: string, active = false): Promise<any[]> {
+async function rows(table: string, active = false, desde?: string): Promise<any[]> {
   const all: any[] = [];
   for (let page = 0; ; page++) {
     let q = client().from(table).select('*').order(table === 'entregas' ? 'uid' : 'id').range(page * 1000, page * 1000 + 999);
     if (active) q = q.eq('activo', true);
+    if (desde) q = q.gte('date', desde);
     const data = checked(await q) || [];
     all.push(...data);
     if (data.length < 1000) return all;
@@ -31,10 +32,11 @@ async function rows(table: string, active = false): Promise<any[]> {
 }
 export async function loadPlanner(): Promise<PlannerData> {
   const before = checked(await client().from('parametros').select('*')) || [];
-  const [moodle, university, allEventos, bloques, deuda] = await Promise.all([rows('entregas'), loadUniversityWorks(), rows('eventos'), rows('bloques_plan', true), rows('deuda')]);
+  const [moodle, university, allEventos, bloques, deuda, tareas] = await Promise.all([rows('entregas'), loadUniversityWorks(), rows('eventos'), rows('bloques_plan', true), rows('deuda'),
+    rows('tasks', false, madridLocal(new Date()).slice(0, 10))]);
   const after = checked(await client().from('parametros').select('*')) || [];
   if ((before.find(p => p.clave === '_revision')?.valor || '') !== (after.find(p => p.clave === '_revision')?.valor || '')) throw new Error('Los horarios han cambiado mientras se cargaban. Vuelve a actualizar');
-  return assemblePlannerData(after, moodle, university, allEventos, bloques, deuda);
+  return assemblePlannerData(after, moodle, university, allEventos, bloques, deuda, tareas);
 }
 export async function mutatePlanner(data: PlannerData, action: string, payload: unknown): Promise<void> {
   checked(await client().rpc('mutar_planificador', { p_revision: data.revision, p_accion: action, p_datos: payload }));

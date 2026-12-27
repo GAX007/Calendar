@@ -3,14 +3,15 @@
 import { MAX_DESCARTE_SIN_CONFIRMAR, type Accion, type ContextoAsistente } from './interpretar';
 import { cuandoHablado, duracionHablada, horaHablada } from './voz';
 import { entradaSemana, esCandidata, planActual } from './logica';
-import { expandEventos, generatePlan, previewSocial } from '../planner/engine';
+import { estudioEncima, expandEventos, generatePlan, previewSocial } from '../planner/engine';
 import { avisosImprevisto } from '../planner/imprevisto';
 import { addDays, blockStart, madridLocal, minutes, timeString } from '../planner/time';
 import { localDeadlineUtc, type UniversityWorkRow } from '../planner/university';
 import { datosPlan, guardarEvento, guardarSocial } from '../planner/mutaciones';
-import type { PlannerData } from '../planner/data';
-import type { Evento, Plan } from '../planner/types';
+import { ocupadosDeTareas, type PlannerData } from '../planner/data';
+import type { Evento, Ocupado, Plan } from '../planner/types';
 import type { TaskItem, UniversityHomework, UniversitySubject } from '../types';
+import { toDbRow } from '../utils/tareasDb';
 import { newId } from '../utils/uuid';
 
 export interface EstadoPlan { ahora: string; hoy: string; data: PlannerData; limites?: Record<string, number> }
@@ -62,15 +63,31 @@ const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', '
 const capital = (s: string) => s.replace(/^./, c => c.toUpperCase());
 const weekOf = (fecha: string) => addDays(fecha, 1 - (new Date(`${fecha}T12:00:00Z`).getUTCDay() || 7));
 
-// Replans the current week and saves it
-export async function recalcular(b: BackendAsistente, limites?: Record<string, number>): Promise<Plan> {
-  const { ahora, hoy, data } = await b.cargar();
-  const input = entradaSemana(data, hoy, ahora, limites);
-  const plan = generatePlan(input);
-  await b.mutar(data, 'plan', datosPlan(data, plan, input.hasta, ahora));
+// Replans the current week and saves it, and any later week whose saved study is now under something of the agenda.
+// `extra`: agenda hours about to be saved, which the data does not have yet.
+export async function recalcular(b: BackendAsistente, limites?: Record<string, number>, extra: Ocupado[] = []): Promise<Plan> {
+  const guardar = async ({ ahora, data }: EstadoPlan, fecha: string) => {
+    const input = entradaSemana({ ...data, ocupados: [...(data.ocupados || []), ...extra] }, fecha, ahora, limites);
+    const plan = generatePlan(input);
+    await b.mutar(data, 'plan', datosPlan(data, plan, input.hasta, ahora));
+    return plan;
+  };
+  const estado = await b.cargar();
+  const encima = estudioEncima(estado.data.bloques, estado.data.eventos, [...(estado.data.ocupados || []), ...extra], estado.ahora);
+  const plan = await guardar(estado, estado.hoy);
+  for (const lunes of [...new Set(encima.map(x => weekOf(x.fecha)))].filter(l => l > estado.hoy).sort()) await guardar(await b.cargar(), lunes);
   b.avisar();
   return plan;
 }
+
+// What the assistant writes in the agenda comes first: study already saved in those hours goes elsewhere
+export async function apartarEstudio(b: BackendAsistente, extra: Ocupado[] = []): Promise<string[]> {
+  const { ahora, data, limites } = await b.cargar();
+  if (!estudioEncima(data.bloques, data.eventos, [...(data.ocupados || []), ...extra], ahora).length) return [];
+  await recalcular(b, limites, extra);
+  return ['He recolocado el estudio que caía en esas horas.'];
+}
+const ocupadoDe = (t: TaskItem) => ocupadosDeTareas([toDbRow(t)]);
 
 // What the model gets to know: compact, only what it may act on
 export async function construirContextoCon(b: BackendAsistente, tareas: TaskItem[]): Promise<ContextoAsistente> {
@@ -253,7 +270,7 @@ export async function ejecutarAccionCon(b: BackendAsistente, accion: Accion, tar
       if (!anterior) throw new Error(`No encuentro ${accion.titulo} en tu agenda.`);
       const cambiada: TaskItem = { ...anterior, date: accion.fecha, time: accion.inicio, endTime: accion.fin,
         durationMinutes: minutes(accion.fin) - minutes(accion.inicio) };
-      return { frases: [`He movido ${accion.titulo} a ${franja(accion.fecha, accion.inicio, accion.fin, hoy)}.`],
+      return { frases: [`He movido ${accion.titulo} a ${franja(accion.fecha, accion.inicio, accion.fin, hoy)}.`, ...await apartarEstudio(b, ocupadoDe(cambiada))],
         tareaCambiada: cambiada, deshacer: { tipo: 'tarea', anterior, titulo: accion.titulo } };
     }
     case 'anadir_deber': {
@@ -355,7 +372,8 @@ export async function ejecutarAccionCon(b: BackendAsistente, accion: Accion, tar
         await recalcular(b, limites);
         return { frases: [`He quitado ${accion.titulo} y he recalculado el plan.`], deshacer: { tipo: 'evento_previo', evento: anterior, titulo: accion.titulo } };
       }
-      const cambiado: Evento = { ...anterior, ...(accion.nuevo_titulo ? { titulo: accion.nuevo_titulo } : {}),
+      // Changed by the assistant: fixed from now on, so the plan goes around it
+      const cambiado: Evento = { ...anterior, tipo: 'fijo', bloqueo: true, ...(accion.nuevo_titulo ? { titulo: accion.nuevo_titulo } : {}),
         ...(accion.inicio ? { inicio_local: accion.inicio } : {}), ...(accion.fin ? { fin_local: accion.fin } : {}),
         ...(accion.fecha && !anterior.dias_semana ? { fecha_inicio: accion.fecha, fecha_fin: accion.fecha } : {}) };
       await guardarEvento((d, a, p) => b.mutar(d, a, p), data, cambiado);
@@ -371,7 +389,7 @@ export async function ejecutarAccionCon(b: BackendAsistente, accion: Accion, tar
 }
 
 export async function deshacerCon(b: BackendAsistente, d: Deshacer): Promise<{ frases: string[]; quitarTarea?: string; restaurarTarea?: TaskItem }> {
-  if (d.tipo === 'tarea') return { frases: [`He devuelto ${d.titulo} a su hora.`], restaurarTarea: d.anterior };
+  if (d.tipo === 'tarea') return { frases: [`He devuelto ${d.titulo} a su hora.`, ...await apartarEstudio(b, ocupadoDe(d.anterior))], restaurarTarea: d.anterior };
   if (d.tipo === 'estados') {
     await cambiarEstados(b, d.cambios);
     return { frases: [`He recuperado ${d.titulo} y he recalculado el plan.`] };

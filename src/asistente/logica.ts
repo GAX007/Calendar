@@ -120,7 +120,7 @@ export function planVigente(data: PlannerData, desde: string, hasta: string): bo
 
 export function entradaSemana(data: PlannerData, fecha: string, ahoraLocal: string, limites?: Record<string, number>): PlanInput {
   const desde = weekStart(fecha);
-  return { desde, hasta: addDays(desde, 6), ahora_local: ahoraLocal, entregas: data.entregas, eventos: data.eventos,
+  return { desde, hasta: addDays(desde, 6), ahora_local: ahoraLocal, entregas: data.entregas, eventos: data.eventos, ocupados: data.ocupados,
     parametros: data.parametros, bloques_previos: data.bloques, deuda: data.deuda, max_profundas_por_dia: limites };
 }
 

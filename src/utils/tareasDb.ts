@@ -41,3 +41,17 @@ export function fromDbRow(row: any): TaskItem {
     extractedFields: row.extracted_fields || undefined,
   };
 }
+
+// Water reminders live in the water tracker, not in the agenda
+export function isHydrationTask(task: Pick<TaskItem, 'title' | 'notes'>): boolean {
+  if (!task) return false;
+  const title = (task.title || '').toLowerCase();
+  const notes = (task.notes || '').toLowerCase();
+  if (title.includes('hidratac') || notes.includes('hidratac')) return true;
+  if (title.includes('agua a sorbos') || title.includes('sorbos constantes')) return true;
+  if (/(?:tomar[eé]|beber[eé]|beber).*(?:ml|litro|agua)/i.test(title)) return true;
+  if (/(?:ml|litro).*agua/i.test(title)) return true;
+  if (/^tomar[eé]\s+\d+\s*ml/i.test(title)) return true;
+  if (/^beber[eé]\s+/i.test(title)) return true;
+  return false;
+}

@@ -10,7 +10,7 @@ import { guardarEvento } from '../planner/mutaciones';
 import { entregaSnapshot } from '../planner/snapshot';
 import { addDays, blockEnd, blockStart, daysBetween, madridLocal, minutes, timeString, validDate, weekStart } from '../planner/time';
 import { newId } from '../utils/uuid';
-import { deshacerCon, ejecutarAccionCon, eventoLimpio, recalcular, type BackendAsistente, type Deshacer } from './acciones';
+import { apartarEstudio, deshacerCon, ejecutarAccionCon, eventoLimpio, recalcular, type BackendAsistente, type Deshacer } from './acciones';
 import { area as areaDe } from './comandosVoz';
 import { TIPOS_DEBER, validarAccion, type ContextoAsistente } from './interpretar';
 import { entradaSemana, esCandidata, planActual } from './logica';
@@ -84,7 +84,7 @@ HORARIOS
 - anadir_actividad {fecha, inicio, fin, titulo}: algo de un día; el estudio se recoloca. bloquear_franja {fecha, inicio, fin, motivo?}: no tiene libre ese rato.
 - anadir_horario {titulo, dias, inicio, fin, desde?, hasta?, area?}: se repite cada semana.
 - modificar_evento {evento_id, titulo?, fecha?, dias?, inicio?, fin?, desde?, hasta?, area?}. saltar_dia {evento_id, fecha}: ese día no hay, el resto sigue. eliminar_evento {evento_id}.
-TAREAS CON HORA
+TAREAS CON HORA (la app nunca pone estudio automático encima; si lo había, lo recoloca)
 - anadir_tarea {titulo, fecha, inicio, fin?, notas?, prioridad?}. modificar_tarea {tarea_id, titulo?, fecha?, inicio?, fin?, notas?, prioridad?}. completar_tarea / borrar_tarea {tarea_id}.
 ENTREGAS Y EXÁMENES
 - anadir_deber {titulo, asignatura, vence_local, horas_est?, tipo_deber?}: tipo_deber = ${TIPOS_DEBER.join(' | ')}; asignatura = id, código o nombre (si no existe, la crea).
@@ -145,7 +145,7 @@ export async function verTodo(b: ControlBackend, args: Record<string, unknown> =
 
   if (ver('plan')) {
     const tareas = await b.tareas(desde, hasta);
-    out.push('', `PLAN del ${desde} al ${hasta} (el estudio «automático» lo reparte la app; el «fijado» no se mueve):`);
+    out.push('', `PLAN del ${desde} al ${hasta} (el estudio «automático» lo reparte la app solo en las horas libres; horarios, tareas y estudio «fijado» no se mueven):`);
     for (const dia of daysBetween(desde, hasta)) {
       const filas: Fila[] = [];
       const suyas = tareas.filter(t => t.date === dia);
@@ -440,8 +440,8 @@ async function cambiarHorario(b: ControlBackend, a: Campos, nuevo: boolean): Pro
     id: antes?.id || `fijo:${newId()}`, titulo, inicio_local: t.inicio, fin_local: t.fin, dias_semana: dias,
     fecha_inicio: fecha || (a.desde === undefined ? antes?.fecha_inicio || hoy : pideFecha(a.desde, 'desde')),
     fecha_fin: fecha || (a.hasta === undefined ? (dias && antes && !enSerie(antes) ? null : antes?.fecha_fin ?? null) : pideFecha(a.hasta, 'hasta')),
-    // The planner only takes one-off "social" events through its preview; edited, they are plain fixed ones
-    tipo: !antes || antes.tipo === 'social' ? 'fijo' : antes.tipo, bloqueo: antes?.bloqueo ?? true, area: (a.area as Evento['area']) || antes?.area || areaDe(titulo),
+    // Written or changed by the assistant: always fixed, the plan goes around it
+    tipo: 'fijo', bloqueo: true, area: (a.area as Evento['area']) || antes?.area || areaDe(titulo),
   };
   if (antes && JSON.stringify(evento) === JSON.stringify(antes)) throw new NoValido('No has dicho nada que cambiar.');
   await guardarEvento((d, x, p) => b.mutar(d, x, p), data, evento);
@@ -634,5 +634,10 @@ export async function cambiarAgenda(b: ControlBackend, args: Record<string, unkn
   };
   for (const d of vuelta) await intentar('deshacer', async () => ({ frases: await deshacerUna(b, d) }));
   for (const a of lista) await intentar(String(a?.tipo || '¿?'), () => una(b, a));
+  // Whatever was written comes before the automatic plan, which only fills the free hours
+  if (bien) {
+    try { lineas.push(...await apartarEstudio(b)); }
+    catch (err: any) { lineas.push(`⚠ Los cambios están guardados, pero no he podido apartar el estudio que caía encima: ${err?.message || err}. Prueba con recalcular_plan.`); }
+  }
   return { texto: lineas.join('\n'), ok: bien > 0 || lineas.some(l => l.startsWith('?')), deshacer };
 }

@@ -2,6 +2,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { assemblePlannerData, type PlannerData } from '../../planner/data';
 import type { UniversityWorkRow } from '../../planner/university';
+import { madridLocal } from '../../planner/time';
 import type { DailyCheckin } from '../../planner/records';
 import type { Aviso, EstadoBloque, ItemCierre } from '../logica';
 import { comprobar } from './supabase';
@@ -22,15 +23,16 @@ export async function usuariosDelPlanificador(sb: SupabaseClient): Promise<strin
 
 export async function cargarPlanificador(sb: SupabaseClient, userId: string): Promise<PlannerData> {
   const own = (q: any) => q.eq('user_id', userId);
-  const [parametros, moodle, university, eventos, bloques, deuda] = await Promise.all([
+  const [parametros, moodle, university, eventos, bloques, deuda, tareas] = await Promise.all([
     todas(sb, 'parametros', own, 'clave'),
     todas(sb, 'entregas', own, 'uid'),
     todas(sb, 'trabajos_universidad', own, 'id') as Promise<UniversityWorkRow[]>,
     todas(sb, 'eventos', own, 'id'),
     todas(sb, 'bloques_plan', q => own(q).eq('activo', true), 'id'),
     todas(sb, 'deuda', own, 'id'),
+    todas(sb, 'tasks', q => own(q).gte('date', madridLocal(new Date()).slice(0, 10)), 'id'),
   ]);
-  return assemblePlannerData(parametros, moodle, university, eventos, bloques, deuda);
+  return assemblePlannerData(parametros, moodle, university, eventos, bloques, deuda, tareas);
 }
 
 export async function cargarEstados(sb: SupabaseClient, userId: string, desde: string, hasta: string): Promise<Map<string, EstadoBloque>> {

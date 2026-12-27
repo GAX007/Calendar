@@ -198,7 +198,7 @@ export function PlannerView({ onOpenEntrega }: { onOpenEntrega: (uid: string) =>
   }, value ? `Hoy, como mucho ${hours(lightLimit)} de trabajo profundo; el resto pasa a otros días` : 'Plan de hoy sin cambios');
   const desde = weekStart(date), hasta = addDays(desde, 6);
   const input: PlanInput | null = data ? { desde, hasta, ahora_local: now, entregas: data.entregas,
-    eventos: data.eventos, parametros: data.parametros, bloques_previos: data.bloques, deuda: data.deuda,
+    eventos: data.eventos, parametros: data.parametros, bloques_previos: data.bloques, deuda: data.deuda, ocupados: data.ocupados,
     max_profundas_por_dia: checkinHoy?.plan_ligero ? { [checkinHoy.fecha]: limiteDiaLigero(data.parametros.max_horas_profundas_dia) } : undefined } : null;
   const saved = Boolean(data?.plan_revision && data.plan_revision === data.revision && data.bloques.some(b => b.fecha >= desde && b.fecha <= hasta));
   const allocationKey = calendarAllocationKey(input, saved);

@@ -59,10 +59,12 @@ export interface Plan {
   deuda_total_horas: number;
   carga: { fecha: string; profundas: number; ligeras: number }[];
 }
+export interface Ocupado { fecha: string; inicio: string; fin: string }
 export interface PlanInput {
   desde: string;
   hasta: string;
   ahora_local: string;
+  ocupados?: Ocupado[];                        // agenda tasks with an hour: the plan never goes over them
   entregas: EntregaItem[];
   eventos: Evento[];
   parametros: Parametros;

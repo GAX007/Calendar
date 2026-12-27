@@ -1,5 +1,5 @@
 import type { EntregaItem } from '../services/moodleTypes';
-import type { Bloque, Deuda, DiffSocial, Evento, Parametros, Plan, PlanInput, Trabajo } from './types';
+import type { Bloque, Deuda, DiffSocial, Evento, Ocupado, Parametros, Plan, PlanInput, Trabajo } from './types';
 import { blockEnd, blockStart, daysBetween, madridLocal, minutes, timeString, validDate, validLocal, weekStart } from './time';
 import { examSessions } from './exams';
 
@@ -42,6 +42,13 @@ export function minutosFijados(eventos: Evento[], uid: string, deadline: string)
   return eventos.filter(e => uidDeEstudio(e.id) === uid && e.fecha_inicio <= deadline.slice(0, 10))
     .reduce((n, e) => n + sum(expandEventos([e], e.fecha_inicio, deadline.slice(0, 10)).filter(b => blockEnd(b) <= deadline)), 0);
 }
+// Automatic study not started yet that is saved on top of the timetable or the agenda
+export function estudioEncima(bloques: Bloque[], eventos: Evento[], ocupados: Ocupado[], ahora: string): Bloque[] {
+  const mandan = eventos.filter(e => e.tipo !== 'flexible' || e.bloqueo);
+  return bloques.filter(b => b.task_uid && blockStart(b) >= ahora && (
+    mandan.some(e => occurs(e, b.fecha) && minutes(e.inicio_local) < minutes(b.fin_local) && minutes(e.fin_local) > minutes(b.inicio_local))
+    || ocupados.some(o => o.fecha === b.fecha && minutes(o.inicio) < minutes(b.fin_local) && minutes(o.fin) > minutes(b.inicio_local))));
+}
 function subtract(slots: Slot[], fecha: string, start: number, end: number): Slot[] {
   return slots.flatMap(s => s.fecha !== fecha || end <= s.start || start >= s.end ? [s] : [
     ...(start > s.start ? [{ ...s, end: start }] : []),
@@ -68,6 +75,8 @@ function freeSlots(input: PlanInput, until: string, cut: string, protectedBlocks
       if (occurs(e, fecha)) slots = subtract(slots, fecha, minutes(e.inicio_local) - p.margen_min, minutes(e.fin_local) + p.margen_min);
     }
   }
+  // The agenda (tasks with an hour, also the ones Jarvis writes) comes first: the plan only fills what is left
+  for (const o of input.ocupados || []) slots = subtract(slots, o.fecha, minutes(o.inicio) - p.margen_min, minutes(o.fin) + p.margen_min);
   for (const b of protectedBlocks) slots = subtract(slots, b.fecha, minutes(b.inicio_local), minutes(b.fin_local));
   return slots;
 }
