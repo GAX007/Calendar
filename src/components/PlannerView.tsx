@@ -14,7 +14,7 @@ import { DailyCheckin } from './DailyCheckin';
 import { CompleteEntregaDialog } from './CompleteEntregaDialog';
 import { completeEntrega } from '../services/plannerRecordsService';
 import { newId } from '../utils/uuid';
-import { checkinBajo, limiteDiaLigero, type EstadoBloque } from '../asistente/logica';
+import { checkinBajo, limiteDiaLigero, planVigente, type EstadoBloque } from '../asistente/logica';
 import { ASISTENTE_ACTUALIZADO, cargarEstadosBloques, guardarPlanLigero, marcarBloque, recalcularYGuardarSemana } from '../services/asistenteService';
 import { loadTodayCheckin } from '../services/plannerRecordsService';
 import type { DailyCheckin as Checkin } from '../planner/records';
@@ -200,12 +200,12 @@ export function PlannerView({ onOpenEntrega }: { onOpenEntrega: (uid: string) =>
   const input: PlanInput | null = data ? { desde, hasta, ahora_local: now, entregas: data.entregas,
     eventos: data.eventos, parametros: data.parametros, bloques_previos: data.bloques, deuda: data.deuda, ocupados: data.ocupados,
     max_profundas_por_dia: checkinHoy?.plan_ligero ? { [checkinHoy.fecha]: limiteDiaLigero(data.parametros.max_horas_profundas_dia) } : undefined } : null;
-  const saved = Boolean(data?.plan_revision && data.plan_revision === data.revision && data.bloques.some(b => b.fecha >= desde && b.fecha <= hasta));
+  const saved = Boolean(data && planVigente(data, desde, hasta, now));
   const allocationKey = calendarAllocationKey(input, saved);
   const calculation = useMemo(() => {
     const preserved = preservedCompletionPlan.current;
     if (preserved && preserved.desde === desde && preserved.hasta === hasta) return { plan: preserved.plan, error: '' };
-    try { return { plan: input ? data!.plan_revision && data!.plan_revision === data!.revision && data!.bloques.some(b => b.fecha >= desde && b.fecha <= hasta) ? assessSavedPlan(input) : generatePlan(input) : null, error: '' }; }
+    try { return { plan: input ? saved ? assessSavedPlan(input) : generatePlan(input) : null, error: '' }; }
     catch (e) { return { plan: null, error: e instanceof Error ? e.message : String(e) }; }
   }, [allocationKey]);
   const plan = calculation.plan && input ? refreshCalendarBlocks(calculation.plan, input) : calculation.plan;

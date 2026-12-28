@@ -5,7 +5,7 @@
 import type { TaskItem, UniversitySubject } from '../types';
 import type { Bloque, Evento, Parametros, Plan } from '../planner/types';
 import type { PlannerData } from '../planner/data';
-import { expandEventos, generatePlan, minutosFijados, uidDeEstudio, validateParametros } from '../planner/engine';
+import { expandEventos, generatePlan, minutosFijados, sinPisar, uidDeEstudio, validateParametros } from '../planner/engine';
 import { guardarEvento } from '../planner/mutaciones';
 import { entregaSnapshot } from '../planner/snapshot';
 import { addDays, blockEnd, blockStart, daysBetween, madridLocal, minutes, timeString, validDate, weekStart } from '../planner/time';
@@ -160,7 +160,7 @@ export async function verTodo(b: ControlBackend, args: Record<string, unknown> =
         filas.push({ inicio, fin: t.endTime?.slice(0, 5) || (inicio ? timeString(Math.min(1439, minutes(inicio) + (t.durationMinutes || 60))) : ''),
           texto: `${t.title}${t.completed ? ' (hecha)' : ''} [tarea · tarea_id=${t.id}]` });
       }
-      const estudio = (dia < hoy ? data.bloques : planDe(dia).bloques).filter(x => x.fecha === dia && x.task_uid);
+      const estudio = (dia < hoy ? sinPisar(data.bloques, data.eventos, data.ocupados) : planDe(dia).bloques).filter(x => x.fecha === dia && x.task_uid);
       for (const x of estudio) filas.push({ inicio: x.inicio_local, fin: x.fin_local, texto: `${x.titulo} [estudio automático · uid=${x.task_uid}]` });
       filas.sort((x, y) => x.inicio.localeCompare(y.inicio));
       out.push(`${diaLegible(dia)}${dia === hoy ? ' (hoy)' : ''}:`, ...filas.map(f => `· ${f.inicio || 'sin hora'}${f.fin ? `–${f.fin}` : ''} ${f.texto}`));

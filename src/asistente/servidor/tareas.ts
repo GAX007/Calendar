@@ -65,7 +65,7 @@ async function cierreDelDia(sb: SupabaseClient, userId: string, ahora: string, f
   if (sinHacer.length) data = await cargarPlanificador(sb, userId);
   const corte = addMinutesLocal(ahora, 1);
   const { plan, desde, hasta } = planDelCierre(data, corte, await limitesDeHoy(sb, userId, hoy, data.parametros.max_horas_profundas_dia));
-  if (!sinHacer.length && planVigente(data, desde, hasta)) return 'sin bloques pendientes; el plan guardado sigue vigente';
+  if (!sinHacer.length && planVigente(data, desde, hasta, corte)) return 'sin bloques pendientes; el plan guardado sigue vigente';
   const desde_local = [corte, `${desde}T00:00`].sort().at(-1)!;
   await mutarComoUsuario(sb, userId, data.revision, 'plan', { desde_local, hasta, bloques: plan.bloques, entregas_snapshot: entregaSnapshot(data.entregas) });
   return `${sinHacer.length} bloques sin hacer movidos; plan guardado hasta el ${hasta}`;

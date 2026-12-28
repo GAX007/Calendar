@@ -2,7 +2,7 @@
 import type { PlannerData } from '../planner/data';
 import type { EntregaItem } from '../services/moodleTypes';
 import type { Bloque, Plan, PlanInput } from '../planner/types';
-import { assessSavedPlan, duration, expandEventos, generatePlan } from '../planner/engine';
+import { assessSavedPlan, duration, estudioEncima, expandEventos, generatePlan } from '../planner/engine';
 import { addDays, blockEnd, blockStart, madridLocal, minutes, timeString, weekStart } from '../planner/time';
 import type { DailyCheckin } from '../planner/records';
 
@@ -114,8 +114,9 @@ export function limitesPorCheckin(checkins: Pick<DailyCheckin, 'fecha' | 'plan_l
   return Object.fromEntries(ligeros.map(c => [c.fecha, limiteDiaLigero(maxProfundas)]));
 }
 
-export function planVigente(data: PlannerData, desde: string, hasta: string): boolean {
-  return Boolean(data.plan_revision && data.plan_revision === data.revision && data.bloques.some(b => b.fecha >= desde && b.fecha <= hasta));
+// Not valid either if something written in the agenda later (by hand, from Google) is now on top of the study to come
+export function planVigente(data: PlannerData, desde: string, hasta: string, ahora: string): boolean {
+  return !estudioEncima(data.bloques.filter(b => b.fecha >= desde && b.fecha <= hasta), data.eventos, data.ocupados || [], ahora).length && Boolean(data.plan_revision && data.plan_revision === data.revision && data.bloques.some(b => b.fecha >= desde && b.fecha <= hasta));
 }
 
 export function entradaSemana(data: PlannerData, fecha: string, ahoraLocal: string, limites?: Record<string, number>): PlanInput {
@@ -127,7 +128,7 @@ export function entradaSemana(data: PlannerData, fecha: string, ahoraLocal: stri
 // The plan the app would show now for the week containing `fecha` (same rule as PlannerView)
 export function planActual(data: PlannerData, fecha: string, ahoraLocal: string, limites?: Record<string, number>): Plan {
   const input = entradaSemana(data, fecha, ahoraLocal, limites);
-  return planVigente(data, input.desde, input.hasta) ? assessSavedPlan(input) : generatePlan(input);
+  return planVigente(data, input.desde, input.hasta, ahoraLocal) ? assessSavedPlan(input) : generatePlan(input);
 }
 
 // N1: study blocks of `fecha` that already ended, whose task is still pending and were not marked as done

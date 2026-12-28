@@ -3,9 +3,9 @@
 import { MAX_DESCARTE_SIN_CONFIRMAR, type Accion, type ContextoAsistente } from './interpretar';
 import { cuandoHablado, duracionHablada, horaHablada } from './voz';
 import { entradaSemana, esCandidata, planActual } from './logica';
-import { estudioEncima, expandEventos, generatePlan, previewSocial } from '../planner/engine';
+import { estudioEncima, expandEventos, generatePlan, previewSocial, sinPisar } from '../planner/engine';
 import { avisosImprevisto } from '../planner/imprevisto';
-import { addDays, blockStart, madridLocal, minutes, timeString } from '../planner/time';
+import { addDays, blockEnd, blockStart, madridLocal, minutes, timeString } from '../planner/time';
 import { localDeadlineUtc, type UniversityWorkRow } from '../planner/university';
 import { datosPlan, guardarEvento, guardarSocial } from '../planner/mutaciones';
 import { ocupadosDeTareas, type PlannerData } from '../planner/data';
@@ -83,9 +83,16 @@ export async function recalcular(b: BackendAsistente, limites?: Record<string, n
 // What the assistant writes in the agenda comes first: study already saved in those hours goes elsewhere
 export async function apartarEstudio(b: BackendAsistente, extra: Ocupado[] = []): Promise<string[]> {
   const { ahora, data, limites } = await b.cargar();
-  if (!estudioEncima(data.bloques, data.eventos, [...(data.ocupados || []), ...extra], ahora).length) return [];
-  await recalcular(b, limites, extra);
-  return ['He recolocado el estudio que caía en esas horas.'];
+  const con = { ...data, ocupados: [...(data.ocupados || []), ...extra] };
+  const porVenir = estudioEncima(data.bloques, data.eventos, con.ocupados, ahora).length > 0;
+  // A block under way that is cut short: what it loses is planned again, if it leaves its delivery short of hours
+  const enMarcha = data.bloques.filter(x => x.task_uid && blockStart(x) < ahora && blockEnd(x) > ahora
+    && sinPisar([x], data.eventos, con.ocupados)[0] !== x);
+  const base = enMarcha.length && !porVenir ? planActual(con, ahora.slice(0, 10), ahora, limites) : null;
+  if (!porVenir && !base?.en_riesgo.some(r => enMarcha.some(x => x.task_uid === r.task_uid))) return [];
+  const firma = (p: Plan) => p.bloques.filter(x => x.task_uid).map(x => `${x.task_uid}|${blockStart(x)}|${x.fin_local}`).sort().join();
+  const plan = await recalcular(b, limites, extra);
+  return porVenir || firma(plan) !== firma(base!) ? ['He recolocado el estudio que caía en esas horas.'] : [];
 }
 const ocupadoDe = (t: TaskItem) => ocupadosDeTareas([toDbRow(t)]);
 
@@ -174,6 +181,9 @@ async function guardarFijo(b: BackendAsistente, act: Franja) {
   const plan = await recalcular(b, limites);
   const frases: string[] = [];
   for (const bl of antes.slice(0, 3)) {
+    // Already under way: it ends where the new thing starts
+    const corto = blockStart(bl) < ahora && plan.bloques.find(n => n.id === bl.id && minutes(n.fin_local) <= minutes(inicio));
+    if (corto) { frases.push(`Corto ${bl.titulo} a ${horaHablada(corto.fin_local)}.`); continue; }
     const nuevo = plan.bloques.find(n => n.task_uid === bl.task_uid && `${n.fecha}T${n.inicio_local}` >= ahora && !choca(n));
     frases.push(nuevo ? `Muevo ${bl.titulo} a ${cuandoHablado(blockStart(nuevo), hoy)}.` : `${bl.titulo} se queda sin hueco esta semana.`);
   }

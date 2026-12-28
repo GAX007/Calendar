@@ -301,3 +301,35 @@ describe('Lo que escribe Jarvis manda sobre el plan automático', () => {
       [{ fecha: LUNES, inicio: '11:00', fin: '16:00' }, { fecha: LUNES, inicio: '11:00', fin: '11:30' }]);
   });
 });
+
+describe('Nada de estudio encima de la agenda', () => {
+  const pisa = (x: Bloque) => x.inicio_local < '13:00' && x.fin_local > '11:00';
+  const trabajo = { titulo: 'Turno inventado', fecha: LUNES, inicio: '11:00', fin: '13:00' };
+  beforeEach(async () => {
+    c.s.eventos = []; c.s.tareas = []; c.s.ahora = `${LUNES}T00:10`;
+    Object.assign(c.s.parametros, { hora_inicio_dia: '09:00', hora_fin_dia: '23:00', franja_profunda_inicio: '08:30', franja_profunda_fin: '12:00' });
+    c.s.entregas = [entrega('m1', { titulo: 'Práctica inventada', deadline_utc: '2030-10-10T21:00:00Z', horas_est: 3 })];
+    await c.haz({ tipo: 'recalcular_plan' });
+    assert.deepEqual(c.estudio(LUNES).map(x => `${x.inicio_local}-${x.fin_local}`), ['09:00-12:00']);
+  });
+  const minutosDe = () => c.estudio().reduce((n, x) => n + (Date.parse(`2030-01-01T${x.fin_local}Z`) - Date.parse(`2030-01-01T${x.inicio_local}Z`)) / 60000, 0);
+
+  for (const tipo of ['anadir_actividad', 'anadir_tarea']) it(`${tipo} con un bloque ya empezado: se corta y lo que falta va a otro rato`, async () => {
+    c.s.ahora = `${LUNES}T09:30`;
+    const r = await c.haz({ tipo, ...trabajo });
+    assert.ok(r.ok, r.texto);
+    assert.equal(c.estudio(LUNES)[0].fin_local, '11:00');
+    assert.ok(!c.estudio(LUNES).some(pisa));
+    assert.equal(minutosDe(), 180, 'no se pierde estudio');
+    assert.doesNotMatch(await verTodo(c.b, { desde: LUNES, dias: 1 }), /09:00–12:00/);
+    c.s.ahora = '2030-10-08T08:00';
+    assert.doesNotMatch(await verTodo(c.b, { desde: LUNES, dias: 1 }), /09:00–12:00/, 'tampoco al mirar días pasados');
+  });
+
+  it('Una tarea apuntada a mano, sin que nadie recalcule, tampoco queda debajo del estudio', () => {
+    c.s.ahora = `${LUNES}T08:00`;
+    c.s.tareas = [{ id: 'mano', title: 'Turno inventado', category: 'Work', date: LUNES, time: '11:00', endTime: '13:00', durationMinutes: 120, priority: 'media', sourceType: 'manual', completed: false }];
+    assert.ok(!c.estudio(LUNES).some(pisa));
+    assert.equal(minutosDe(), 180);
+  });
+});

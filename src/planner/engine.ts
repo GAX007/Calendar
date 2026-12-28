@@ -49,6 +49,22 @@ export function estudioEncima(bloques: Bloque[], eventos: Evento[], ocupados: Oc
     mandan.some(e => occurs(e, b.fecha) && minutes(e.inicio_local) < minutes(b.fin_local) && minutes(e.fin_local) > minutes(b.inicio_local))
     || ocupados.some(o => o.fecha === b.fecha && minutes(o.inicio) < minutes(b.fin_local) && minutes(o.fin) > minutes(b.inicio_local))));
 }
+const MIN_TRAMO = 30;
+// Study that had already started when something was written in the agenda on top of it: only the stretches outside the
+// agenda count (the same the iPhone draws, recortarPlan in Plan.swift). What is lost is planned again in free hours.
+export function sinPisar(bloques: Bloque[], eventos: Evento[], ocupados: Ocupado[] = []): Bloque[] {
+  const mandan = eventos.filter(e => e.tipo !== 'flexible' || e.bloqueo);
+  return bloques.flatMap(b => {
+    if (!b.task_uid) return [b];
+    let tramos: Slot[] = [{ fecha: b.fecha, start: minutes(b.inicio_local), end: minutes(b.fin_local) }];
+    const entero = tramos[0].end - tramos[0].start;
+    for (const e of mandan) if (occurs(e, b.fecha)) tramos = subtract(tramos, b.fecha, minutes(e.inicio_local), minutes(e.fin_local));
+    for (const o of ocupados) tramos = subtract(tramos, o.fecha, minutes(o.inicio), minutes(o.fin));
+    if (tramos.length === 1 && tramos[0].end - tramos[0].start === entero) return [b];
+    return tramos.filter(t => t.end - t.start >= MIN_TRAMO)
+      .map((t, i) => ({ ...b, id: i ? `${b.id}#${i}` : b.id, inicio_local: timeString(t.start), fin_local: timeString(t.end) }));
+  });
+}
 function subtract(slots: Slot[], fecha: string, start: number, end: number): Slot[] {
   return slots.flatMap(s => s.fecha !== fecha || end <= s.start || start >= s.end ? [s] : [
     ...(start > s.start ? [{ ...s, end: start }] : []),
@@ -59,7 +75,11 @@ export function sortBlocks(a: Bloque, b: Bloque): number {
   return compare(blockStart(a), blockStart(b)) || compare(a.id, b.id);
 }
 function freeze(input: PlanInput, cut: string): Bloque[] {
-  return (input.bloques_previos || []).filter(b => b.fecha >= input.desde && b.fecha <= input.hasta && blockStart(b) < cut);
+  return historial(input, cut).filter(b => b.fecha >= input.desde && b.fecha <= input.hasta);
+}
+// What was already under way or done at the cut, without the part that is now under the agenda
+function historial(input: PlanInput, cut: string): Bloque[] {
+  return sinPisar((input.bloques_previos || []).filter(b => blockStart(b) < cut), input.eventos, input.ocupados).filter(b => blockStart(b) < cut);
 }
 function freeSlots(input: PlanInput, until: string, cut: string, protectedBlocks: Bloque[]): Slot[] {
   const p = input.parametros;
@@ -107,7 +127,7 @@ export function generatePlan(input: PlanInput): Plan {
   if (input.corte_local && !validLocal(input.corte_local)) throw new Error('Corte del plan inválido');
   const cut = [input.ahora_local, input.corte_local || input.ahora_local].sort().at(-1)!;
   const preserved = freeze(input, cut);
-  const history = (input.bloques_previos || []).filter(b => blockStart(b) < cut);
+  const history = historial(input, cut);
   const candidates = input.entregas.filter(t => t.estado === 'pendiente' && !t.oculta_por_grupo && !t.borrada_en_moodle && (t.uid.startsWith('uni:') || madridLocal(t.deadline_utc).slice(0, 10) >= input.ahora_local.slice(0, 10)));
   const lastDeadline = candidates.map(t => madridLocal(t.deadline_utc).slice(0, 10)).sort().at(-1) || input.hasta;
   const pressureSlots = freeSlots(input, lastDeadline > input.hasta ? lastDeadline : input.hasta, cut, history);
@@ -265,9 +285,10 @@ export function postponeFields(t: EntregaItem, tomorrow: string) {
 // Reassess shortages from the actual saved allocation, rather than a new allocation.
 export function assessSavedPlan(input: PlanInput): Plan {
   const plan = generatePlan(input);
-  const bloques = (input.bloques_previos || []).filter(b => b.fecha >= input.desde && b.fecha <= input.hasta).sort(sortBlocks);
+  const previos = [...historial(input, input.ahora_local), ...(input.bloques_previos || []).filter(b => blockStart(b) >= input.ahora_local)];
+  const bloques = previos.filter(b => b.fecha >= input.desde && b.fecha <= input.hasta).sort(sortBlocks);
   const savedWeeks = new Set([weekStart(input.desde), ...(input.bloques_previos || []).filter(b => b.fecha >= input.ahora_local.slice(0, 10)).map(b => weekStart(b.fecha))]);
-  const projection = [...(input.bloques_previos || []), ...(plan.proyeccion || []).filter(b => !savedWeeks.has(weekStart(b.fecha)))].sort(sortBlocks);
+  const projection = [...previos, ...(plan.proyeccion || []).filter(b => !savedWeeks.has(weekStart(b.fecha)))].sort(sortBlocks);
   const en_riesgo: Plan['en_riesgo'] = [];
   for (const t of input.entregas.filter(t => t.estado === 'pendiente' && !t.oculta_por_grupo && !t.borrada_en_moodle && (t.uid.startsWith('uni:') || madridLocal(t.deadline_utc).slice(0, 10) >= input.ahora_local.slice(0, 10)))) {
     const valid = projection.filter(b => b.task_uid === t.uid && blockEnd(b) <= madridLocal(t.deadline_utc));
