@@ -23,7 +23,7 @@ export function promptEstimacion(t: EntregaItem, asignatura: string, precedentes
     ? precedentes.map(p => `- ${p.titulo} (${p.asignatura}): estimadas ${p.horas_est} h, reales ${p.horas_reales} h`).join('\n')
     : '- Sin historial todavía.';
   return [
-    'Eres el asistente de estudio de un estudiante de Ingeniería Informática.',
+    'Eres el asistente de estudio de un estudiante universitario.',
     'Estima cuánto trabajo le llevará esta tarea de Moodle. Responde solo con el JSON pedido.',
     '',
     `Asignatura: ${asignatura}`,

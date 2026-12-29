@@ -1,11 +1,11 @@
 import { MoodleStore } from '../../src/services/moodleStore';
 import {
-  syncMoodleDeliverables,
   createManualEntrega,
   updateEntregaUserFields,
   updateEntregasEstado,
 } from '../../src/services/moodleSyncService';
-import { accesoMoodle, respuestaMoodleAjena } from '../../src/asistente/servidor/supabase';
+import { atenderConexion, sincronizarCuenta } from '../../src/services/moodleConexion';
+import { cuentaMoodle, MOODLE_SIN_SESION } from '../../src/asistente/servidor/supabase';
 
 interface HandlerEvent {
   path: string;
@@ -44,26 +44,32 @@ export const handler = async (event: HandlerEvent) => {
   const method = (event.httpMethod || 'GET').toUpperCase();
 
   try {
-    // The Moodle feed is the owner's (MOODLE_OWNER_USER_ID): other accounts get an empty Moodle
     const headers = event.headers || {};
-    const acceso = await accesoMoodle(headers.authorization || headers.Authorization);
-    if (acceso.tipo !== 'propietario') {
-      const { status, body } = respuestaMoodleAjena(acceso, method, cleanPath === '' ? '/sync-now' : cleanPath);
-      return { statusCode: status, headers: CORS_HEADERS, body: JSON.stringify(body) };
-    }
+    const autorizacion = headers.authorization || headers.Authorization;
 
-    // -------------------------------------------------------------
-    // 1. SYNC NOW: POST /sync-now
-    // -------------------------------------------------------------
-    if (cleanPath === '/sync-now' || cleanPath === '') {
-      const result = await syncMoodleDeliverables();
-      return {
-        statusCode: 200,
-        headers: CORS_HEADERS,
-        body: JSON.stringify(result),
-      };
+    // Each account works with its own Moodle
+    const userId = await cuentaMoodle(autorizacion);
+    if (!userId) return { statusCode: 401, headers: CORS_HEADERS, body: JSON.stringify(MOODLE_SIN_SESION) };
+    if (cleanPath === '/conexion') {
+      const r = await atenderConexion(userId, method, JSON.parse(event.body || '{}'));
+      return { statusCode: r.status, headers: CORS_HEADERS, body: JSON.stringify(r.body) };
     }
+    if (cleanPath === '/sync-now') {
+      return { statusCode: 200, headers: CORS_HEADERS, body: JSON.stringify(await sincronizarCuenta(userId)) };
+    }
+    return await MoodleStore.enCuenta(userId, () => atender(event, cleanPath, method));
+  } catch (err: any) {
+    return fallo(err);
+  }
+};
 
+function fallo(err: any) {
+  console.error('[moodle-api] Error ejecutando petición:', err);
+  return { statusCode: 500, headers: CORS_HEADERS, body: JSON.stringify({ ok: false, error: err?.message || 'Error interno en Moodle API' }) };
+}
+
+async function atender(event: HandlerEvent, cleanPath: string, method: string) {
+  try {
     // -------------------------------------------------------------
     // 2. ENTREGAS: GET /entregas, POST /entregas
     // -------------------------------------------------------------
@@ -249,14 +255,6 @@ export const handler = async (event: HandlerEvent) => {
       }),
     };
   } catch (err: any) {
-    console.error('[moodle-api] Error ejecutando petición:', err);
-    return {
-      statusCode: 500,
-      headers: CORS_HEADERS,
-      body: JSON.stringify({
-        ok: false,
-        error: err?.message || 'Error interno en Moodle API',
-      }),
-    };
+    return fallo(err);
   }
-};
+}

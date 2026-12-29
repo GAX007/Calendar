@@ -12,6 +12,14 @@ function ipv4Privada(host: string): boolean {
     || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
 }
 
+// A resolved address (IPv4 or IPv6) of this machine or of a private network
+export function direccionPrivada(ip: string): boolean {
+  const v = ip.toLowerCase();
+  if (!v.includes(':')) return !/^\d+\.\d+\.\d+\.\d+$/.test(v) || ipv4Privada(v);
+  // Only global unicast (2000::/3); mapped and translated IPv4 addresses are never needed here
+  return !/^[23][0-9a-f]{3}:/.test(v) || v.startsWith('2002:');
+}
+
 export function normalizarUrlCalendario(raw: string): string | null {
   const limpio = (raw || '').trim().replace(/^["'`<]+|["'`>]+$/g, '').replace(/&amp;/gi, '&');
   if (!limpio) return null;

@@ -1,5 +1,5 @@
-import { syncMoodleDeliverables } from '../../src/services/moodleSyncService';
-import { accesoMoodle, respuestaMoodleAjena } from '../../src/asistente/servidor/supabase';
+import { sincronizarCuenta } from '../../src/services/moodleConexion';
+import { cuentaMoodle, MOODLE_SIN_SESION } from '../../src/asistente/servidor/supabase';
 
 /**
  * Netlify Function directa para el endpoint /sync-now y /api/moodle/sync-now
@@ -7,13 +7,12 @@ import { accesoMoodle, respuestaMoodleAjena } from '../../src/asistente/servidor
  */
 export const handler = async (event: { httpMethod?: string; headers?: Record<string, string> }) => {
   try {
-    // Only the owner of the Moodle feed may trigger its sync
-    const acceso = await accesoMoodle(event?.headers?.authorization || event?.headers?.Authorization);
-    if (acceso.tipo !== 'propietario') {
-      const { status, body } = respuestaMoodleAjena(acceso, 'POST', '/sync-now');
-      return { statusCode: status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store, must-revalidate' }, body: JSON.stringify(body) };
+    // Each account syncs its own Moodle
+    const userId = await cuentaMoodle(event?.headers?.authorization || event?.headers?.Authorization);
+    if (!userId) {
+      return { statusCode: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store, must-revalidate' }, body: JSON.stringify(MOODLE_SIN_SESION) };
     }
-    const result = await syncMoodleDeliverables();
+    const result = await sincronizarCuenta(userId);
     return {
       statusCode: 200,
       headers: {

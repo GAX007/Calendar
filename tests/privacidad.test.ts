@@ -6,7 +6,6 @@ import { getLocalGymRoutines, saveLocalGymRoutines } from '../src/services/gymSe
 import { getUniversitySubjects, saveUniversitySubjects, INITIAL_SUBJECTS } from '../src/services/universityService';
 import { getHydrationGoal, setHydrationGoal } from '../src/hooks/useHydrationTracker';
 import { setCuentaActual, OWNER_EMAIL } from '../src/lib/cuenta';
-import { respuestaMoodleAjena } from '../src/asistente/servidor/supabase';
 import type { TaskItem } from '../src/types';
 
 function storage(t: any) {
@@ -91,17 +90,5 @@ describe('Privacidad entre cuentas', () => {
     setCuentaActual('otra', 'otra@example.com');
     assert.deepEqual(getUniversitySubjects().map(s => s.id), ['suya']);
     assert.equal(getHydrationGoal(), 1);
-  });
-
-  it('La API de Moodle: sin sesión 401, otra cuenta ve un Moodle vacío y no puede escribir', () => {
-    assert.equal(respuestaMoodleAjena({ tipo: 'anonimo' }, 'GET', '/api/moodle/entregas').status, 401);
-    const ajeno = { tipo: 'ajeno', userId: 'otra' } as const;
-    assert.deepEqual(respuestaMoodleAjena(ajeno, 'GET', '/api/moodle/entregas').body, { ok: true, entregas: [] });
-    assert.deepEqual(respuestaMoodleAjena(ajeno, 'GET', '/moodle/asignaturas/').body, { ok: true, asignaturas: [] });
-    assert.deepEqual(respuestaMoodleAjena(ajeno, 'GET', '/cambios').body, { ok: true, cambios: [] });
-    assert.deepEqual(respuestaMoodleAjena(ajeno, 'GET', '/api/moodle/sync-log').body, { ok: true, logs: [] });
-    for (const [method, ruta] of [['POST', '/api/moodle/sync-now'], ['GET', '/api/sync-now'], ['PATCH', '/api/moodle/entregas/e1'], ['POST', '/api/moodle/entregas'], ['PUT', '/api/moodle/asignaturas/X']]) {
-      assert.equal(respuestaMoodleAjena(ajeno, method, ruta).status, 403, `${method} ${ruta}`);
-    }
   });
 });

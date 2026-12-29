@@ -3,6 +3,7 @@ import path from 'path';
 import https from 'https';
 import { GoogleGenAI, Type } from '@google/genai';
 import dotenv from 'dotenv';
+import { INITIAL_SUBJECTS } from './src/data/initialSubjects';
 import { parseGoogleCalendarFeed } from './src/utils/googleCalendarParser';
 import { normalizarUrlCalendario } from './src/utils/urlCalendario';
 import { addDays, madridLocal } from './src/planner/time';
@@ -20,7 +21,6 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '1mb', extended: true }));
 
 import {
-  syncMoodleDeliverables,
   createManualEntrega,
   updateEntregaUserFields,
   updateEntregasEstado,
@@ -29,7 +29,9 @@ import { MoodleStore } from './src/services/moodleStore';
 import { cambiarTemporizador, verTemporizador } from './src/temporizador/servidor';
 import { leerAccion } from './src/temporizador/logica';
 import { ejecutarAsistente, TAREAS, type Tarea } from './src/asistente/servidor/tareas';
-import { accesoMoodle, clienteServicio, esCalendarioPropietario, respuestaMoodleAjena, usuarioDeToken } from './src/asistente/servidor/supabase';
+import { atenderConexion, sincronizarCuenta } from './src/services/moodleConexion';
+import { atenderInvitaciones, permiteIA, registrarConCodigo, SIN_IA } from './src/asistente/servidor/cuentas';
+import { clienteServicio, cuentaMoodle, esCalendarioPropietario, MOODLE_SIN_SESION, usuarioDeToken } from './src/asistente/servidor/supabase';
 import { normalizarInterpretacion, promptAsistente, TIPOS_ACCION, type ContextoAsistente } from './src/asistente/interpretar';
 import { avisosConfigurados, clavePublica, enviarPush, pushConfigurado } from './src/asistente/servidor/push';
 import { registrarDispositivo, borrarDispositivo } from './src/asistente/servidor/apns';
@@ -186,6 +188,7 @@ app.post('/api/asistente/transcribir', async (req, res) => {
   const palabras = (Array.isArray(req.body?.palabrasClave) ? req.body.palabrasClave : []).map(String);
   const t0 = Date.now();
   try {
+    if (!(await permiteIA(clienteServicio, user.id))) return res.status(429).json({ error: SIN_IA });
     const texto = await transcribirConOpenAI(audio, mimeType, palabras);
     res.json({ texto, modelo: MODELO_TRANSCRIBIR, ms: Date.now() - t0 });
   } catch (err: any) {
@@ -206,6 +209,7 @@ app.post('/api/asistente/atajo', express.raw({ type: ['audio/*', 'video/*', 'app
     const texto = !audio && typeof req.body?.texto === 'string' ? req.body.texto : undefined;
     if (!audio && !texto) return res.status(400).json({ texto: 'No ha llegado el audio.', seguir: false });
     const conversacion = String(req.query.c || (Buffer.isBuffer(req.body) ? '' : req.body?.conversacion) || '') || undefined;
+    if (!(await permiteIA(clienteServicio, userId))) return res.status(429).json({ texto: SIN_IA, seguir: false });
     // "Grabar audio" in Shortcuts produces m4a; a generic content type is treated as that
     const tipo = String(req.headers['content-type'] || '').split(';')[0];
     const r = await turnoAtajo(sb, userId, { audio, mimeType: /^audio\//.test(tipo) ? tipo : 'audio/m4a', texto, conversacion });
@@ -300,6 +304,35 @@ app.get('/api/mcp', (req, res) => {
   res.set('Allow', 'POST').status(405).json({ error: 'Este conector solo acepta POST (MCP Streamable HTTP).' });
 });
 
+// Who is signed in: the app shows what is only the owner's (invitations) without having the owner's email inside
+app.get('/api/cuenta', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (user) res.json({ ok: true, propietario: esCalendarioPropietario(user) });
+});
+
+// Subjects of the owner's timetable: only for that account (they used to come inside the app)
+app.get('/api/cuenta/asignaturas', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (user) res.json({ ok: true, asignaturas: esCalendarioPropietario(user) ? INITIAL_SUBJECTS : [] });
+});
+
+app.all('/api/cuenta/invitaciones', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+  try {
+    const r = await atenderInvitaciones(clienteServicio(), user, req.method, req.body);
+    res.status(r.status).json(r.body);
+  } catch { res.status(500).json({ ok: false, error: 'No se pudo cambiar la invitación' }); }
+});
+
+// Sign up, or set a new password, with an invitation code. The body has a password: never logged
+app.post('/api/cuenta/registro', async (req, res) => {
+  try {
+    const r = await registrarConCodigo(clienteServicio(), req.body);
+    res.status(r.status).json(r.body);
+  } catch { res.status(500).json({ ok: false, error: 'No se pudo crear la cuenta. Inténtalo más tarde.' }); }
+});
+
 // Delete the signed-in account. Every table references auth.users with "on delete cascade",
 // so removing the user removes all of its data (tasks, plan, logs, push, tokens...).
 app.delete('/api/cuenta', async (req, res) => {
@@ -336,6 +369,7 @@ app.post('/api/asistente/interpretar', async (req, res) => {
     .map((t: any) => `Usuario: ${String(t?.usuario || '').slice(0, 300)}\nAsistente: ${String(t?.asistente || '').slice(0, 300)}`).join('\n');
   const entrada = `Contexto: ${JSON.stringify(ctx)}\n\n${historial ? `Conversación reciente:\n${historial}\n\n` : ''}Ha dicho: "${texto.replace(/"/g, "'")}"`;
 
+  if (!(await permiteIA(clienteServicio, user.id))) return res.status(429).json({ error: SIN_IA });
   if (openaiDisponible()) {
     const t0 = Date.now();
     try {
@@ -500,28 +534,35 @@ app.get('/api/google-calendar/sync-live', async (req, res) => {
 // -------------------------------------------------------------------------
 // MOODLE ICS SYNC ENDPOINTS (Fase 1)
 // -------------------------------------------------------------------------
-// The Moodle feed is the owner's (MOODLE_OWNER_USER_ID): other accounts get an empty Moodle
+// Each account works with its own Moodle (same as netlify/functions/moodle-api.ts)
 app.use(['/api/moodle', '/api/sync-now'], async (req, res, next) => {
   try {
-    const acceso = await accesoMoodle(req.headers.authorization);
-    if (acceso.tipo === 'propietario') return next();
-    const { status, body } = respuestaMoodleAjena(acceso, req.method, req.originalUrl.split('?')[0]);
-    res.status(status).json(body);
+    const userId = await cuentaMoodle(req.headers.authorization);
+    if (!userId) return res.status(401).json(MOODLE_SIN_SESION);
+    res.locals.userId = userId;
+    MoodleStore.enCuenta(userId, next);
   } catch (err: any) {
     res.status(503).json({ ok: false, error: err?.message || 'No se pudo comprobar la sesión' });
   }
 });
 
-app.all(['/api/sync-now', '/api/moodle/sync-now', '/sync-now', '/moodle/sync-now'], async (req, res) => {
+app.all('/api/moodle/conexion', async (req, res) => {
   try {
-    const result = await syncMoodleDeliverables();
+    const r = await atenderConexion(res.locals.userId, req.method, req.body);
+    res.status(r.status).json(r.body);
+  } catch { res.status(500).json({ ok: false, error: 'No se pudo cambiar la conexión con Moodle' }); }
+});
+
+app.all(['/api/sync-now', '/api/moodle/sync-now'], async (req, res) => {
+  try {
+    const result = await sincronizarCuenta(res.locals.userId);
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ ok: false, error: err.message || 'Error en sincronización' });
   }
 });
 
-app.get(['/api/moodle/entregas', '/moodle/entregas'], async (req, res) => {
+app.get('/api/moodle/entregas', async (req, res) => {
   try {
     const includeOcultas = req.query.includeOcultas === 'true';
     const asignatura = req.query.asignatura ? String(req.query.asignatura) : undefined;
@@ -538,7 +579,7 @@ app.get(['/api/moodle/entregas', '/moodle/entregas'], async (req, res) => {
   }
 });
 
-app.post(['/api/moodle/entregas', '/moodle/entregas'], async (req, res) => {
+app.post('/api/moodle/entregas', async (req, res) => {
   try {
     const { titulo, asignatura_codigo, deadline_madrid, descripcion } = req.body;
     if (!titulo || !asignatura_codigo || !deadline_madrid) {
@@ -557,7 +598,7 @@ app.post(['/api/moodle/entregas', '/moodle/entregas'], async (req, res) => {
 });
 
 // Discard or restore several deliverables at once
-app.post(['/api/moodle/entregas/estado', '/moodle/entregas/estado'], async (req, res) => {
+app.post('/api/moodle/entregas/estado', async (req, res) => {
   try {
     const uids = Array.isArray(req.body?.uids) ? req.body.uids : [];
     const entregas = await updateEntregasEstado(uids, req.body?.estado);
@@ -567,7 +608,7 @@ app.post(['/api/moodle/entregas/estado', '/moodle/entregas/estado'], async (req,
   }
 });
 
-app.patch(['/api/moodle/entregas/:uid', '/moodle/entregas/:uid'], async (req, res) => {
+app.patch('/api/moodle/entregas/:uid', async (req, res) => {
   try {
     const { uid } = req.params;
     const { estado, dificultad, horas_est, horas_reales, min_viable_min, titulo, deadline_utc } = req.body;
@@ -589,7 +630,7 @@ app.patch(['/api/moodle/entregas/:uid', '/moodle/entregas/:uid'], async (req, re
   }
 });
 
-app.get(['/api/moodle/asignaturas', '/moodle/asignaturas'], async (req, res) => {
+app.get('/api/moodle/asignaturas', async (req, res) => {
   try {
     const asignaturas = await MoodleStore.getAsignaturas();
     res.json({ ok: true, asignaturas });
@@ -598,7 +639,7 @@ app.get(['/api/moodle/asignaturas', '/moodle/asignaturas'], async (req, res) => 
   }
 });
 
-app.put(['/api/moodle/asignaturas/:codigo', '/moodle/asignaturas/:codigo'], async (req, res) => {
+app.put('/api/moodle/asignaturas/:codigo', async (req, res) => {
   try {
     const { codigo } = req.params;
     const { nombre, cuatrimestre, activa } = req.body;
@@ -613,7 +654,7 @@ app.put(['/api/moodle/asignaturas/:codigo', '/moodle/asignaturas/:codigo'], asyn
   }
 });
 
-app.get(['/api/moodle/cambios', '/moodle/cambios'], async (req, res) => {
+app.get('/api/moodle/cambios', async (req, res) => {
   try {
     const onlyUnseen = req.query.onlyUnseen === 'true';
     const cambios = await MoodleStore.getCambios(onlyUnseen);
@@ -623,7 +664,7 @@ app.get(['/api/moodle/cambios', '/moodle/cambios'], async (req, res) => {
   }
 });
 
-app.post(['/api/moodle/cambios/marcar-vistos', '/moodle/cambios/marcar-vistos'], async (req, res) => {
+app.post('/api/moodle/cambios/marcar-vistos', async (req, res) => {
   try {
     await MoodleStore.marcarCambiosVistos();
     res.json({ ok: true });
@@ -632,7 +673,7 @@ app.post(['/api/moodle/cambios/marcar-vistos', '/moodle/cambios/marcar-vistos'],
   }
 });
 
-app.get(['/api/moodle/sync-log', '/moodle/sync-log'], async (req, res) => {
+app.get('/api/moodle/sync-log', async (req, res) => {
   try {
     const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 20;
     const logs = await MoodleStore.getSyncLogs(limit);
@@ -1556,6 +1597,7 @@ app.post('/api/transcribe-audio', async (req, res) => {
     }
 
     const cleanBase64 = audioBase64.replace(/^data:[^;]+;base64,/, '');
+    if (!(await permiteIA(clienteServicio, user.id))) return res.status(429).json({ error: SIN_IA, fallback: true });
     const ai = getGeminiClient();
 
     if (ai) {
@@ -1630,7 +1672,8 @@ app.post('/api/parse-multimodal', async (req, res) => {
       return res.status(400).json({ error: 'Se requiere el tipo de entrada (voice, vision o text)' });
     }
 
-    const ai = getGeminiClient();
+    // Over the daily limit, text still goes through the local parser below
+    const ai = (await permiteIA(clienteServicio, user.id)) ? getGeminiClient() : null;
     const todayInfo = getTodayInfo();
     const todayStr = todayInfo.todayStr;
     // Monday..Sunday of the current Madrid week, for weekly plans

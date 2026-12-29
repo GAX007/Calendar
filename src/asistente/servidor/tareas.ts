@@ -144,7 +144,7 @@ async function estimarNuevas(sb: SupabaseClient, now: Date, max: number, presupu
     comprobar(await sb.from('entregas').update({
       horas_est: est.horas_est, tipo_trabajo: est.tipo_trabajo, dificultad: est.dificultad, min_viable_min: est.min_viable_min,
       horas_ia: est.horas_est, estimacion_ia_nota: est.nota, estimado_ia_en: now.toISOString(),
-    }).eq('uid', t.uid).is('horas_est', null), 'estimación');
+    }).eq('uid', t.uid).eq('user_id', own).is('horas_est', null), 'estimación');
     hechasAhora.push(`${t.titulo}: ${est.horas_est} h (${est.modelo})`);
   }
   return hechasAhora.join('; ');

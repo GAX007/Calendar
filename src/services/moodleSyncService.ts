@@ -3,6 +3,7 @@ import http from 'http';
 import { parseMoodleICS, formatToMadridTime } from '../utils/moodleIcsParser';
 import { MoodleStore, getSupabaseDiagnostics } from './moodleStore';
 import { motivoDescarte } from '../utils/moodleFiltros';
+import { descargarCalendario } from '../asistente/servidor/descarga';
 import {
   EntregaItem,
   CambioItem,
@@ -53,6 +54,9 @@ export function normalizeMoodleUrl(value: string): string {
     throw new Error('url_invalida: utiliza la URL obtenida en Moodle → Calendario → Exportar calendario → Obtener URL.');
   }
 }
+
+// Several accounts can sync in the same millisecond
+const idSync = () => `sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 async function writeSyncLog(log: SyncLogItem): Promise<void> {
   try { await MoodleStore.insertSyncLog(log); }
@@ -128,7 +132,7 @@ export async function syncMoodleDeliverables(options?: {
   misGrupos?: MIS_GRUPOS_CONFIG;
 }): Promise<SyncResult> {
   const syncDate = new Date().toISOString();
-  const misGrupos = options?.misGrupos || DEFAULT_MIS_GRUPOS;
+  let misGrupos = options?.misGrupos || DEFAULT_MIS_GRUPOS;
 
   const pasos: MoodleSyncPasos = {
     url_configurada: false,
@@ -149,11 +153,13 @@ export async function syncMoodleDeliverables(options?: {
     let icsContent = options?.icsContentOverride;
 
     if (!icsContent) {
-      const moodleUrl = (process.env.MOODLE_ICS_URL || '').trim();
+      const conexion = await MoodleStore.conexion();
+      const moodleUrl = conexion.url;
+      if (!options?.misGrupos) misGrupos = conexion.grupos;
       if (!moodleUrl) {
         pasos.url_configurada = false;
         const failureLog: SyncLogItem = {
-          id: `sync-${Date.now()}`,
+          id: idSync(),
           fecha: syncDate,
           ok: false,
           nuevos: 0,
@@ -179,7 +185,7 @@ export async function syncMoodleDeliverables(options?: {
       // Descarga segura del feed
       let downloadResult: FetchResult;
       try {
-        downloadResult = await fetchUrlContent(normalizeMoodleUrl(moodleUrl));
+        downloadResult = conexion.ajena ? await descargarCalendario(moodleUrl) : await fetchUrlContent(normalizeMoodleUrl(moodleUrl));
       } catch (networkErr: any) {
         pasos.descarga = {
           bytes: 0,
@@ -187,7 +193,7 @@ export async function syncMoodleDeliverables(options?: {
         };
         const errorMsg = 'descarga_fallida';
         const failureLog: SyncLogItem = {
-          id: `sync-${Date.now()}`,
+          id: idSync(),
           fecha: syncDate,
           ok: false,
           nuevos: 0,
@@ -215,7 +221,7 @@ export async function syncMoodleDeliverables(options?: {
         pasos.descarga.empieza_por_vcalendar = false;
         const errorMsg = 'descarga_fallida';
         const failureLog: SyncLogItem = {
-          id: `sync-${Date.now()}`,
+          id: idSync(),
           fecha: syncDate,
           ok: false,
           nuevos: 0,
@@ -243,7 +249,7 @@ export async function syncMoodleDeliverables(options?: {
       if (!startsWithVcal) {
         const errorMsg = 'contenido_invalido';
         const failureLog: SyncLogItem = {
-          id: `sync-${Date.now()}`,
+          id: idSync(),
           fecha: syncDate,
           ok: false,
           nuevos: 0,
@@ -300,7 +306,7 @@ export async function syncMoodleDeliverables(options?: {
     if (isServerless && !supabaseDiag.conectado) {
       const errorMsg = `supabase_desconectado: ${supabaseDiag.error || 'Base de datos no accesible'}`;
       const failureLog: SyncLogItem = {
-        id: `sync-${Date.now()}`,
+        id: idSync(),
         fecha: syncDate,
         ok: false,
         nuevos: 0,
@@ -337,6 +343,7 @@ export async function syncMoodleDeliverables(options?: {
     let upsertErrores = 0;
     const nuevosCambios: CambioItem[] = [];
 
+    const porInsertar: EntregaItem[] = [];
     const feedUids = new Set<string>();
 
     for (const event of parsedEvents) {
@@ -436,13 +443,23 @@ export async function syncMoodleDeliverables(options?: {
             grupo_confirmado: false,
           };
 
-          await MoodleStore.upsertEntrega(nueva);
-          nuevos++;
+          porInsertar.push(nueva);
         }
         nuevosCambios.push(...eventCambios);
       } catch (itemErr: any) {
         console.error(`[MoodleSync] Error en upsert de ${event.uid}:`, itemErr.message);
         upsertErrores++;
+      }
+    }
+
+    for (let i = 0; i < porInsertar.length; i += 200) {
+      const lote = porInsertar.slice(i, i + 200);
+      try {
+        await MoodleStore.insertarEntregas(lote);
+        nuevos += lote.length;
+      } catch (err: any) {
+        console.error('[MoodleSync] Error guardando entregas nuevas:', err.message);
+        upsertErrores += lote.length;
       }
     }
 
@@ -474,7 +491,7 @@ export async function syncMoodleDeliverables(options?: {
 
     // Guardar en 'sync_log'
     const logItem: SyncLogItem = {
-      id: `sync-${Date.now()}`,
+      id: idSync(),
       fecha: syncDate,
       ok: upsertErrores === 0,
       nuevos,
@@ -500,7 +517,7 @@ export async function syncMoodleDeliverables(options?: {
 
     // REGLA 6: Una sincronización fallida no borra ni modifica nada. Guarda el error y la hora en sync_log.
     const failureLog: SyncLogItem = {
-      id: `sync-${Date.now()}`,
+      id: idSync(),
       fecha: syncDate,
       ok: false,
       nuevos: 0,

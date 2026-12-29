@@ -100,6 +100,9 @@ export const DEFAULT_MIS_GRUPOS: MIS_GRUPOS_CONFIG = {
   F: 'F1',
 };
 
+// Accounts other than the owner see every group until they choose theirs
+export const SIN_GRUPOS: MIS_GRUPOS_CONFIG = { T: '', F: '' };
+
 export const INITIAL_ASIGNATURAS: AsignaturaItem[] = [
   { codigo: 'GIA304F', nombre: 'Métodos estadísticos', cuatrimestre: null, activa: true },
   { codigo: 'GIE301F', nombre: 'Redes de comunicaciones I', cuatrimestre: null, activa: true },

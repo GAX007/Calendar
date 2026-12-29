@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   AsignaturaItem,
@@ -8,6 +9,9 @@ import {
   CambioItem,
   SyncLogItem,
   INITIAL_ASIGNATURAS,
+  DEFAULT_MIS_GRUPOS,
+  SIN_GRUPOS,
+  type MIS_GRUPOS_CONFIG,
 } from './moodleTypes';
 import { CLAVE_FILTROS_MOODLE, normalizarFiltros, type FiltrosMoodle } from '../utils/moodleFiltros';
 
@@ -229,13 +233,32 @@ export async function getSupabaseDiagnostics(): Promise<SupabaseDiagnostics> {
   }
 }
 
-// Every Moodle row belongs to the owner of the feed (MOODLE_OWNER_USER_ID). The service key
-// skips RLS, so each query filters by that account explicitly; without it nothing is read or written.
+// Every Moodle row belongs to one account: the one of MoodleStore.enCuenta or, outside it (the scheduled sync), the
+// owner's (MOODLE_OWNER_USER_ID). The service key skips RLS, so each query filters by that account explicitly.
+const cuenta = new AsyncLocalStorage<string>();
+const propietario = () => sanitizeEnvValue(process.env.MOODLE_OWNER_USER_ID);
+
 function ownerId(): string {
-  const owner = sanitizeEnvValue(process.env.MOODLE_OWNER_USER_ID);
+  const owner = cuenta.getStore() || propietario();
   if (!owner) throw new Error('Falta MOODLE_OWNER_USER_ID en el servidor: no se sabe de qué cuenta son las entregas de Moodle');
   return owner;
 }
+
+// The owner's feed comes from the server's variables; everybody else's from the table conexiones_moodle
+const esAjena = () => Boolean(cuenta.getStore()) && cuenta.getStore() !== propietario();
+
+// Rows are unique per account since migration_fase15_cuentas.sql. Before it the key is only the id: the owner goes on
+// as always, and any other account is refused, because it could take over a row of the owner's.
+async function guardarPorCuenta(tabla: 'entregas' | 'asignaturas', clave: 'uid' | 'codigo', filas: any[], ignoreDuplicates = false): Promise<string | null> {
+  const client = getSupabaseClient()!;
+  const { error } = await client.from(tabla).upsert(filas, { onConflict: `user_id,${clave}`, ignoreDuplicates });
+  if (error?.code === '42P10' && !esAjena()) {
+    return (await client.from(tabla).upsert(filas, { onConflict: clave, ignoreDuplicates })).error?.message || null;
+  }
+  return error?.message || null;
+}
+
+export interface ConexionMoodle { url: string; grupos: MIS_GRUPOS_CONFIG; ajena: boolean }
 
 /**
  * Check whether Supabase tables are ready and accessible
@@ -250,6 +273,20 @@ async function canUseSupabase(): Promise<boolean> {
 }
 
 export class MoodleStore {
+  // Everything done inside `fn` reads and writes the Moodle of that account
+  static enCuenta<T>(userId: string, fn: () => T): T {
+    if (!userId) throw new Error('Falta la cuenta');
+    return cuenta.run(userId, fn);
+  }
+
+  // Address of the feed: a secret (it carries the account's Moodle token), never sent to the apps
+  static async conexion(): Promise<ConexionMoodle> {
+    if (!esAjena()) return { url: (process.env.MOODLE_ICS_URL || '').trim(), grupos: DEFAULT_MIS_GRUPOS, ajena: false };
+    const { data, error } = await getSupabaseClient()!.from('conexiones_moodle').select('url, grupo_t, grupo_f').eq('user_id', ownerId()).maybeSingle();
+    if (error) throw new Error(`No se pudo leer la conexión con Moodle: ${error.message}`);
+    return { url: data?.url || '', grupos: data ? { T: data.grupo_t || '', F: data.grupo_f || '' } : SIN_GRUPOS, ajena: true };
+  }
+
   // -------------------------------------------------------------
   // ASIGNATURAS
   // -------------------------------------------------------------
@@ -290,15 +327,15 @@ export class MoodleStore {
   }
 
   static async ensureInitialAsignaturas(codigos: string[] = []): Promise<void> {
-    const seeds = [...INITIAL_ASIGNATURAS];
+    const seeds = esAjena() ? [] : [...INITIAL_ASIGNATURAS];
     for (const codigo of new Set(codigos)) {
       if (!seeds.some(a => a.codigo === codigo)) seeds.push({ codigo, nombre: codigo, cuatrimestre: null, activa: true });
     }
     if (await canUseSupabase()) {
-      const client = getSupabaseClient()!;
+      if (!seeds.length) return;
       const owner = ownerId();
-      const { error } = await client.from('asignaturas').upsert(seeds.map(a => ({ ...a, user_id: owner })), { onConflict: 'codigo', ignoreDuplicates: true });
-      if (error) throw new Error(`No se pudieron preparar las asignaturas: ${error.message}`);
+      const error = await guardarPorCuenta('asignaturas', 'codigo', seeds.map(a => ({ ...a, user_id: owner })), true);
+      if (error) throw new Error(`No se pudieron preparar las asignaturas: ${error}`);
       return;
     }
     const local = readLocalData();
@@ -369,6 +406,14 @@ export class MoodleStore {
     return local.entregas;
   }
 
+  // Disconnected: what came from Moodle stops counting, but nothing is deleted
+  static async retirarDeMoodle(): Promise<void> {
+    if (!(await canUseSupabase())) return;
+    const { error } = await getSupabaseClient()!.from('entregas').update({ borrada_en_moodle: true })
+      .eq('user_id', ownerId()).not('uid', 'like', 'manual-%');
+    if (error) throw new Error(`No se pudieron retirar las entregas: ${error.message}`);
+  }
+
   static async getEntrega(uid: string): Promise<EntregaItem | null> {
     if (await canUseSupabase()) {
       const client = getSupabaseClient()!;
@@ -380,13 +425,24 @@ export class MoodleStore {
     return local.entregas.find((e) => e.uid === uid) || null;
   }
 
+  // New deliverables in one go: the first sync of an account may bring more than a hundred
+  static async insertarEntregas(entregas: EntregaItem[]): Promise<void> {
+    if (!entregas.length) return;
+    if (await canUseSupabase()) {
+      const owner = ownerId();
+      const error = await guardarPorCuenta('entregas', 'uid', entregas.map(e => ({ ...e, user_id: owner })));
+      if (error) throw new Error(`Error en Supabase al guardar las entregas: ${error}`);
+      return;
+    }
+    for (const e of entregas) await MoodleStore.upsertEntrega(e);
+  }
+
   static async upsertEntrega(entrega: EntregaItem): Promise<EntregaItem> {
     if (await canUseSupabase()) {
-      const client = getSupabaseClient()!;
-      const { error } = await client.from('entregas').upsert({ ...entrega, user_id: ownerId() }, { onConflict: 'uid' });
+      const error = await guardarPorCuenta('entregas', 'uid', [{ ...entrega, user_id: ownerId() }]);
       if (error) {
-        console.error('[MoodleStore] Error en upsertEntrega en Supabase:', error.message);
-        throw new Error(`Error en Supabase al guardar entrega ${entrega.uid}: ${error.message}`);
+        console.error('[MoodleStore] Error en upsertEntrega en Supabase:', error);
+        throw new Error(`Error en Supabase al guardar entrega ${entrega.uid}: ${error}`);
       }
       return entrega;
     }

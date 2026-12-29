@@ -19,7 +19,7 @@ import { newId } from '../../utils/uuid';
 import { MoodleStore } from '../../services/moodleStore';
 import { updateEntregaUserFields, updateEntregasEstado } from '../../services/moodleSyncService';
 import { cargarCheckins, cargarPlanificador, mutarComoUsuario } from './datos';
-import { comprobar, esPropietario } from './supabase';
+import { comprobar } from './supabase';
 import { interpretarConOpenAI, limpiarPalabrasClave, transcribirConOpenAI } from './openai';
 
 export const PREFIJO_TOKEN = 'ca_';
@@ -58,7 +58,6 @@ export async function usuarioDeTokenAtajo(sb: SupabaseClient, authorization?: st
 
 // --- The user's data, with the service key and always filtered by user ---------------------
 export function backendServidor(sb: SupabaseClient, userId: string): BackendAsistente {
-  const propietario = esPropietario({ id: userId });
   const trabajos = async () => (comprobar(await sb.from('trabajos_universidad').select('*').eq('user_id', userId), 'trabajos_universidad') || []) as UniversityWorkRow[];
   return {
     cargar: async () => {
@@ -68,15 +67,8 @@ export function backendServidor(sb: SupabaseClient, userId: string): BackendAsis
       return { ahora, hoy, data, limites };
     },
     mutar: async (data, accion, datos) => { await mutarComoUsuario(sb, userId, data.revision, accion, datos); },
-    // Moodle is the owner's feed only (MOODLE_OWNER_USER_ID); the store filters by that account
-    estadosMoodle: async (uids, estado) => {
-      if (!propietario) throw new Error('Tu cuenta no tiene Moodle conectado.');
-      await updateEntregasEstado(uids, estado);
-    },
-    editarMoodle: async (uid, campos) => {
-      if (!propietario) throw new Error('Tu cuenta no tiene Moodle conectado.');
-      await updateEntregaUserFields(uid, campos);
-    },
+    estadosMoodle: async (uids, estado) => { await MoodleStore.enCuenta(userId, () => updateEntregasEstado(uids, estado)); },
+    editarMoodle: async (uid, campos) => { await MoodleStore.enCuenta(userId, () => updateEntregaUserFields(uid, campos)); },
     trabajosUni: trabajos,
     guardarTrabajo: async (trabajo, asignatura, eliminar = false) => {
       comprobar(await sb.rpc('asistente_guardar_trabajo', { p_user: userId, p_trabajo: trabajo, p_asignatura: asignatura, p_eliminar: eliminar }), 'trabajo');
@@ -86,7 +78,7 @@ export function backendServidor(sb: SupabaseClient, userId: string): BackendAsis
       for (const r of await trabajos()) if (r.activo && r.asignatura?.id) vistas.set(r.asignatura.id, r.asignatura);
       return [...vistas.values()];
     },
-    asignaturasMoodle: async () => propietario ? (await MoodleStore.getAsignaturas()).map(a => ({ codigo: a.codigo, nombre: a.nombre })) : [],
+    asignaturasMoodle: async () => (await MoodleStore.enCuenta(userId, () => MoodleStore.getAsignaturas())).map(a => ({ codigo: a.codigo, nombre: a.nombre })),
     avisar: () => undefined,
   };
 }

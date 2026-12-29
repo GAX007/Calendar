@@ -1,4 +1,5 @@
 import { UniversitySubject, UniversityHomework, TaskItem } from '../types';
+import { INITIAL_SUBJECTS } from '../data/initialSubjects';
 import { getRelativeDateStr } from '../data/initialTasks';
 import { upsertTasks, deleteTaskFromDb } from './taskService';
 import { claveDeCuenta, cuentaActual, esCuentaPropietaria } from '../lib/cuenta';
@@ -18,74 +19,7 @@ function readScoped(base: string): string | null {
   return null;
 }
 
-export const INITIAL_SUBJECTS: UniversitySubject[] = [
-  {
-    id: 'subj-pa',
-    name: 'Programazio Aurreratua',
-    code: 'PA',
-    color: 'indigo',
-    professor: 'Irakasle Taldea',
-    classroom: 'Aula 11115 / 11117 (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Programazio Aurreratua, ariketak eta laborategiak.',
-  },
-  {
-    id: 'subj-ka',
-    name: 'Konputagailuen Arkitektura',
-    code: 'KA',
-    color: 'blue',
-    professor: 'Irakasle Taldea',
-    classroom: 'Aula 11115 / 11117 (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Arkitektura, pildorak eta PBL defentsak.',
-  },
-  {
-    id: 'subj-ks',
-    name: 'Komunikazio Sareak',
-    code: 'KS',
-    color: 'purple',
-    professor: 'Irakasle Taldea',
-    classroom: 'Aula 11310 / 11317 (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Sareak I & II, protokoloak eta konfigurazioak.',
-  },
-  {
-    id: 'subj-ii',
-    name: 'Industria Informatika',
-    code: 'II',
-    color: 'amber',
-    professor: 'Irakasle Taldea',
-    classroom: 'Aula 11310 / 11316 (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Automatizazioa, SCADA eta sistema industrialak.',
-  },
-  {
-    id: 'subj-as',
-    name: 'Azpiegitura eta Sistemak',
-    code: 'AS',
-    color: 'cyan',
-    professor: 'Irakasle Taldea',
-    classroom: 'Aula 11115 / 11117 (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Sistemak, hodeia eta azpiegitura teknologikoak.',
-  },
-  {
-    id: 'subj-pbl',
-    name: 'PBL - Ingeniaritza Proiektuak',
-    code: 'PBL',
-    color: 'rose',
-    professor: 'Tutore Taldea',
-    classroom: 'Gelak & Mintegiak (M2GI12E)',
-    credits: 6,
-    semester: '1. Seihilekoa',
-    notes: 'Proiektuaren hitoak, txostenak eta defentsak.',
-  },
-];
+export { INITIAL_SUBJECTS };
 
 export function getInitialHomework(): UniversityHomework[] {
   const today = getRelativeDateStr(0);

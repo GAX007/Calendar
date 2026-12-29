@@ -1,4 +1,5 @@
 import { syncMoodleDeliverables } from '../../src/services/moodleSyncService';
+import { sincronizarConexiones } from '../../src/services/moodleConexion';
 
 /**
  * Netlify Scheduled Function: ejecuta cada 2 horas (0 cada 2 horas)
@@ -9,6 +10,8 @@ export const config = {
 
 export const handler = async () => {
   console.log('[Scheduled] Ejecutando sincronización de Moodle (cada 2 horas)...');
+  // Netlify stops scheduled functions at 30 s: the other accounts use what the first one leaves
+  const empieza = Date.now();
   try {
     const result = await syncMoodleDeliverables();
     console.log('[Scheduled] Sincronización completada:', {
@@ -17,6 +20,7 @@ export const handler = async () => {
       actualizados: result.actualizados,
       borrados: result.borrados,
     });
+    console.log('[Scheduled] Otras cuentas:', await sincronizarConexiones(empieza + 20000));
     return {
       statusCode: result.ok ? 200 : 500,
       body: JSON.stringify({
